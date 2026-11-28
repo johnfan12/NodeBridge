@@ -620,7 +620,7 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 				if kind[0] == transport.ReleaseArchive {
 					h.serveArchive(id, stream)
 				} else {
-					h.releaseStream(stream)
+					h.releaseStream(id, stream)
 				}
 			}()
 		default:

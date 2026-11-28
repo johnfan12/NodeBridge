@@ -205,10 +205,10 @@ function nodeState(n) {
   const paused = n.hub_paused || n.forwarding_paused || n.node_paused;
   return { text: paused ? 'SSH 转发已暂停' : n.ssh_ready ? 'SSH 就绪' : n.online ? '在线 · SSH 未就绪' : '离线', cls: paused ? '' : n.ssh_ready ? 'good' : n.online ? 'bad' : '' };
 }
-function nodePauseButton(n, refresh) {
+function nodePauseButton(n) {
   return button(n.forwarding_paused ? '恢复节点转发' : '暂停节点转发', async () => {
     await toggleForwarding(`/api/nodes/${encodeURIComponent(n.id)}/forwarding`, !n.forwarding_paused, n.name);
-    await refresh();
+    await refreshAdminNodes();
   });
 }
 function emptyNodes(content, admin = false) {
@@ -257,7 +257,7 @@ async function refreshNodes() {
     info.append(title, el('p', `${n.host}:${n.port}${n.version ? ` · ${n.version}` : ''}`, 'node-address'));
     const actions = el('div', undefined, 'actions node-actions'), operations = el('div', undefined, 'actions node-operations'), overview = el('div', undefined, 'actions node-overview');
     const connect = button('SSH 连接', () => openSSH(n.id), 'primary'); connect.disabled = !n.ssh_ready;
-    operations.append(connect); if (me.admin) operations.append(nodePauseButton(n, refreshNodes));
+    operations.append(connect);
     overview.append(gpuAvailability(n), button('详情', () => openNodeDetails(n.id), 'secondary detail-button'));
     actions.append(operations, overview);
     head.append(info, actions); row.append(head);
@@ -281,7 +281,7 @@ async function refreshAdminNodes() {
     title.append(el('h3', n.name), el('span', status.text, `badge ${status.cls}`));
     info.append(title, el('p', `${n.host}:${n.port}${n.version ? ` · ${n.version}` : ''}`, 'node-address'));
     const actions = el('div', undefined, 'actions');
-    actions.append(nodePauseButton(n, refreshAdminNodes), button('移除节点', async () => {
+    actions.append(nodePauseButton(n), button('移除节点', async () => {
       if (prompt(`输入「${n.name}」确认移除。配对凭证将撤销，SSH 会话将断开。`) !== n.name) return;
       await api(`/api/nodes/${encodeURIComponent(n.id)}`, 'DELETE', {}); notice('节点已移除'); await refreshAdminNodes();
     }, 'secondary danger destructive-action'));

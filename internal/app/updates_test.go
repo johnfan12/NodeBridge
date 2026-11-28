@@ -233,6 +233,42 @@ func TestReleaseRelayKeepsEndToEndTLSAndRestrictsTargets(t *testing.T) {
 	}
 }
 
+func TestReleaseRelayReleasesSlotsWhenUpstreamStaysOpen(t *testing.T) {
+	f, n, _ := updateFixture(t)
+	upstream, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upstream.Close()
+	f.hub.releaseDial = func(ctx context.Context, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", upstream.Addr().String())
+	}
+	local := httptest.NewServer(n.Handler())
+	defer local.Close()
+	dial, err := updater.RelayDial(local.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	// Each client hangs up while the upstream TCP peer stays open. Keep
+	// those peers open for the duration of the test so they cannot free slots.
+	for range cap(f.hub.releaseSlots) + 1 {
+		conn, err := dial(ctx, "tcp", "github.com:443")
+		if err != nil {
+			t.Fatal(err)
+		}
+		upstream.SetDeadline(time.Now().Add(time.Second))
+		peer, err := upstream.AcceptTCP()
+		conn.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer peer.Close()
+	}
+	waitFor(t, func() bool { return len(f.hub.releaseSlots) == 0 })
+}
+
 // Opt-in browser fixture: all update requests stay in temporary directories.
 func TestUpdatesBrowserFixture(t *testing.T) {
 	output := os.Getenv("NODEBRIDGE_BROWSER_FIXTURE")

@@ -2,7 +2,9 @@ package updater
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -28,9 +30,17 @@ func RelayDial(listen string) (func(context.Context, string, string) (net.Conn, 
 			return nil, errors.New("更新中转目标不允许")
 		}
 		c := &http.Client{Transport: &http.Transport{}}
-		ws, _, err := websocket.Dial(ctx, endpoint+url.QueryEscape(address), &websocket.DialOptions{HTTPClient: c})
+		ws, res, err := websocket.Dial(ctx, endpoint+url.QueryEscape(address), &websocket.DialOptions{HTTPClient: c})
 		if err != nil {
 			c.CloseIdleConnections()
+			if res != nil && res.Body != nil {
+				var failure struct {
+					Error string `json:"error"`
+				}
+				if json.NewDecoder(res.Body).Decode(&failure) == nil && failure.Error != "" {
+					return nil, fmt.Errorf("更新中转 HTTP %d: %s", res.StatusCode, failure.Error)
+				}
+			}
 			return nil, err
 		}
 		// DialContext governs establishment, not the lifetime of a pooled Conn.

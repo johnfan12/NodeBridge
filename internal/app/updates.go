@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -288,7 +289,13 @@ func (h *Hub) nodeStatus(id string, session *yamux.Session, s *yamux.Stream) {
 	})
 }
 
-func (h *Hub) releaseStream(s *yamux.Stream) {
+const (
+	releaseConnected byte = iota
+	releaseBusy
+	releaseDialFailed
+)
+
+func (h *Hub) releaseStream(id string, s *yamux.Stream) {
 	var size [2]byte
 	if _, err := io.ReadFull(s, size[:]); err != nil {
 		return
@@ -306,28 +313,52 @@ func (h *Hub) releaseStream(s *yamux.Stream) {
 		return
 	}
 	s.SetDeadline(time.Now().Add(15 * time.Second))
+	wait := time.NewTimer(3 * time.Second)
+	defer wait.Stop()
 	select {
 	case h.releaseSlots <- struct{}{}:
 		defer func() { <-h.releaseSlots }()
-	default:
+	case <-wait.C:
+		slog.Warn("release relay at capacity", "node", id, "address", address)
+		_, _ = s.Write([]byte{releaseBusy})
+		return
+	case <-h.ctx.Done():
 		return
 	}
+	dialCtx, cancel := context.WithTimeout(h.ctx, 10*time.Second)
+	defer cancel()
 	var conn net.Conn
 	var err error
 	if h.releaseDial != nil {
-		conn, err = h.releaseDial(h.ctx, address)
+		conn, err = h.releaseDial(dialCtx, address)
 	} else {
-		conn, err = net.DialTimeout("tcp", address, 10*time.Second)
+		conn, err = (&net.Dialer{}).DialContext(dialCtx, "tcp", address)
 	}
 	if err != nil {
+		slog.Warn("release relay dial failed", "node", id, "address", address, "error", err)
+		_, _ = s.Write([]byte{releaseDialFailed})
 		return
 	}
 	defer conn.Close()
-	if _, err = s.Write([]byte{0}); err != nil {
+	if _, err = s.Write([]byte{releaseConnected}); err != nil {
 		return
 	}
-	s.SetDeadline(time.Time{})
-	transport.Bridge(s, conn)
+	deadline := time.Now().Add(10 * time.Minute)
+	s.SetDeadline(deadline)
+	conn.SetDeadline(deadline)
+
+	// The node's WebSocket does not half-close. When it ends, close
+	// the upstream socket as well so a silent peer cannot hold a slot.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		io.Copy(conn, s)
+		conn.Close()
+	}()
+	io.Copy(s, conn)
+	conn.Close()
+	s.SetReadDeadline(time.Now())
+	<-done
 }
 
 func (n *Node) updateRelay(w http.ResponseWriter, r *http.Request) {
@@ -359,7 +390,16 @@ func (n *Node) updateRelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var ack [1]byte
-	if _, err = io.ReadFull(s, ack[:]); err != nil || ack[0] != 0 {
+	if _, err = io.ReadFull(s, ack[:]); err != nil {
+		fail(w, 502, "VPS 更新中转未确认连接")
+		return
+	}
+	switch ack[0] {
+	case releaseConnected:
+	case releaseBusy:
+		fail(w, 503, "VPS 更新中转繁忙，请稍后重试")
+		return
+	default:
 		fail(w, 502, "VPS 无法连接更新服务器")
 		return
 	}
