@@ -242,7 +242,13 @@ function restoreListFocus(content, focus) {
   row?.querySelectorAll('button, summary, a')[focus.index]?.focus({ preventScroll: true });
 }
 async function refreshNodes() {
-  nodes = await api('/api/nodes');
+  nodes = (await api('/api/nodes'))
+    .map(node => {
+      const snapshot = gpuSnapshot(node);
+      return { node, gpuCount: snapshot.error ? 0 : snapshot.gpus.length, cpuCount: node.status?.cpus ?? 0 };
+    })
+    .sort((a, b) => b.gpuCount - a.gpuCount || b.cpuCount - a.cpuCount)
+    .map(({ node }) => node);
   $('node-summary').textContent = `${nodes.filter(n => n.online).length} / ${nodes.length} 在线`;
   const content = $('nodes'), focus = listFocus(content); content.replaceChildren();
   if (!nodes.length) emptyNodes(content);
