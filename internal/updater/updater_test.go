@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 )
 
 type roundTrip func(*http.Request) (*http.Response, error)
@@ -294,5 +295,32 @@ func TestWorkerIndependentlyVerifiesCachedArchive(t *testing.T) {
 		} else if err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestFetchRetryLimit(t *testing.T) {
+	for _, recoverOnLast := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			attempts := 0
+			client := &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+				attempts++
+				code := http.StatusServiceUnavailable
+				if recoverOnLast && attempts == 10 {
+					code = http.StatusOK
+				}
+				return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader("release"))}, nil
+			})}
+			data, err := fetch(t.Context(), client, Repository, 100)
+			if attempts != 10 {
+				t.Fatalf("got %d attempts, want 10", attempts)
+			}
+			if recoverOnLast {
+				if err != nil || string(data) != "release" {
+					t.Fatalf("last attempt: %q, %v", data, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "已尝试 10 次") {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
 	}
 }

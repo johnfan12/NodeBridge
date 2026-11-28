@@ -106,7 +106,8 @@ func fetch(ctx context.Context, client *http.Client, rawURL string, limit int64)
 		return nil, errors.New("更新来源不允许")
 	}
 	var last error
-	for attempt := 0; attempt < 3; attempt++ {
+	const maxAttempts = 10
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, "GET", rawURL, nil)
 		if err != nil {
 			return nil, err
@@ -132,15 +133,15 @@ func fetch(ctx context.Context, client *http.Client, rawURL string, limit int64)
 			}
 		}
 		last = err
-		if attempt < 2 {
+		if attempt < maxAttempts {
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
-			case <-time.After(time.Second * time.Duration(attempt+1)):
+			case <-time.After(time.Second * time.Duration(min(attempt, 3))):
 			}
 		}
 	}
-	return nil, fmt.Errorf("下载失败，已尝试三次: %w", last)
+	return nil, fmt.Errorf("下载失败，已尝试 %d 次: %w", maxAttempts, last)
 }
 
 // The worker always obtains the manifest over verified HTTPS from the fixed repository.

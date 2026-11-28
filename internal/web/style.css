@@ -96,6 +96,7 @@ h4 { margin: 20px 0 8px; font-size: 13px; font-weight: 600; }
 .announcement-history .announcement + .announcement, .admin-announcement + .admin-announcement { border-top: 1px solid var(--divider); }
 .admin-announcement .announcement-content { max-height: 200px; overflow: auto; }
 .admin-announcement .actions { margin-top: 16px; }
+#rollout-start { margin-inline-start: auto; }
 .announcement-list-head { border-top: 1px solid var(--divider); }
 .update-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; padding: 20px 24px; overflow-wrap: anywhere; }
 .update-row + .update-row { border-top: 1px solid var(--divider); }

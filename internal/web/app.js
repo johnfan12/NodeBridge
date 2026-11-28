@@ -422,13 +422,11 @@ async function refreshUpdates() {
   content.replaceChildren(); $('update-node-count').textContent = `${data.nodes.length} 台服务器`;
   for (const item of data.nodes) content.append(updateRow(item, latest, false, data.rollout?.running));
   if (!data.nodes.length) content.append(el('p', '接入节点后，会在这里显示版本和升级状态。', 'workspace-body muted'));
-  const first = $('rollout-first'), previous = first.value;
-  const candidates = data.nodes.filter(n => n.online && n.updater_ready && newerVersion(latest.version, n.version) && !updateBusy(n.update?.phase));
-  first.replaceChildren(...candidates.map(n => new Option(n.name, n.id)));
-  if (candidates.some(n => n.id === previous)) first.value = previous;
-  first.disabled = !candidates.length || !!data.rollout?.running;
+  const first = data.nodes.find(n => n.online && n.updater_ready && newerVersion(latest.version, n.version) && !updateBusy(n.update?.phase));
   const start = $('rollout-start');
-  start.disabled = first.disabled || updateBusy(data.hub.update?.phase);
+  start.disabled = !first || !!data.rollout?.running || updateBusy(data.hub.update?.phase);
+  start.dataset.first = first?.id || '';
+  start.dataset.firstName = first?.name || '';
   start.dataset.version = latest.version || '';
   $('rollout-status').textContent = data.rollout ? `${data.rollout.version} · 已验证 ${data.rollout.completed}/${data.rollout.total} 台 · ${data.rollout.message}` : '首台升级成功并重新连接后，依次升级其余可升级的在线节点。';
   restoreListFocus(content, focus); updatesKey = key;
@@ -437,10 +435,10 @@ async function refreshUpdates() {
   }
 }
 on('rollout-start', 'click', async e => {
-  const first = $('rollout-first'), version = e.target.dataset.version;
-  if (!first.value || !confirm(`先升级「${first.selectedOptions[0].text}」，验证重连后依次升级其余可升级的在线节点到 ${version}？每台重启时会断开该节点的 SSH 会话。`)) return;
+  const { first, firstName, version } = e.currentTarget.dataset;
+  if (!first || !confirm(`先升级「${firstName}」，验证重连后依次升级其余可升级的在线节点到 ${version}？每台重启时会断开该节点的 SSH 会话。`)) return;
   e.target.disabled = true;
-  try { await api('/api/updates/rollout', 'POST', { version, first: first.value }); }
+  try { await api('/api/updates/rollout', 'POST', { version, first }); }
   catch (err) { $('update-feedback').textContent = err.message; }
   finally { updatesKey = ''; await refreshUpdates(); }
 });
