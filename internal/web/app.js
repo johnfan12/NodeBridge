@@ -264,13 +264,12 @@ async function refreshNodes() {
     const title = el('div', undefined, 'node-title'), status = nodeState(n);
     title.append(el('h3', n.name), el('span', status.text, `badge ${status.cls}`));
     info.append(title, el('p', `${n.host}:${n.port}${n.version ? ` · ${n.version}` : ''}`, 'node-address'));
-    const actions = el('div', undefined, 'actions node-actions'), operations = el('div', undefined, 'actions node-operations'), overview = el('div', undefined, 'actions node-overview');
+    const actions = el('div', undefined, 'node-actions');
     const connect = button('SSH 连接', () => openSSH(n.id), 'primary'); connect.disabled = !n.ssh_ready;
-    operations.append(connect);
+    actions.append(connect);
     const availability = gpuAvailability(n, { ratioOnly: true });
-    if (availability) overview.append(availability);
-    overview.append(button('详情', () => openNodeDetails(n.id), 'secondary detail-button'));
-    actions.append(operations, overview);
+    if (availability) actions.append(availability);
+    actions.append(button('详情', () => openNodeDetails(n.id), 'secondary detail-button'));
     head.append(info, actions); row.append(head);
     if (n.hub_paused || n.forwarding_paused || n.node_paused) row.append(el('p', `暂停来源：${[n.hub_paused && 'VPS 全局', n.forwarding_paused && 'VPS 节点设置', n.node_paused && '节点本机'].filter(Boolean).join('、')}`, 'muted'));
     if (n.error) row.append(el('p', n.error, 'muted'));
