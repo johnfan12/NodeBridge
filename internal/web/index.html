@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <title>NodeBridge · 服务器连接</title><link rel="stylesheet" href="/style.css">
+  <title>NodeBridge</title><link rel="stylesheet" href="/style.css">
   <script defer src="/app.js"></script>
 </head>
 <body>
-  <header><a class="brand" href="/">NodeBridge<span>服务器连接</span></a><div id="toolbar"></div></header>
+  <header><a class="brand" href="/">NodeBridge</a><div id="toolbar"></div></header>
   <main>
     <div id="notice" role="status" aria-live="polite" hidden></div>
     <section id="loading" class="card">正在连接…</section>
@@ -25,7 +25,7 @@
     </section>
     <section id="node-sites" hidden><div class="intro"><h1>端口转发</h1></div><div class="workspace workspace-body"><p id="site-status" role="status"></p><button type="button" id="site-stop" class="secondary" hidden>断开端口转发</button><form id="site-pair" class="row"><label>Overleaf 配对链接<input name="link" required placeholder="nodebridge://site/…"></label><label>本机 HTTP 端口<input name="port" type="number" min="1" max="65535" value="80" required></label><button>配对并转发</button></form></div></section>
     <section id="dashboard" hidden>
-      <div class="intro"><h1>服务器一览</h1><p class="muted">选择服务器，获取 SSH 连接命令。</p></div>
+      <div class="intro"><h1>服务器一览</h1></div>
       <section id="announcement-board" class="announcement-board" aria-labelledby="announcement-heading" hidden>
         <div class="announcement-heading"><h2 id="announcement-heading">公告栏</h2><a id="announcement-manage" href="/admin#announcements" hidden>管理公告</a></div>
         <div id="announcement-latest"></div>

@@ -38,22 +38,32 @@ function gpuSnapshot(n) {
 function validMetric(value) { return typeof value === 'number' && Number.isFinite(value) && value >= 0; }
 function gpuState(g) {
   if (!validMetric(g.utilization) || g.utilization > 100 || !validMetric(g.memory_used_mb) || !validMetric(g.memory_total_mb) || g.memory_total_mb <= 0 || g.memory_used_mb > g.memory_total_mb) return 'unknown';
-  return g.utilization < 10 && g.memory_used_mb < 1024 ? 'available' : 'busy';
+  return g.utilization < 20 && g.memory_used_mb < 2048 ? 'available' : 'busy';
 }
 function gpuSummary(n) {
   const snapshot = gpuSnapshot(n), age = Date.now() - new Date(snapshot.at).getTime();
   const stale = !Number.isFinite(age) || age > gpuInterval + 60 * 1000 || age < -60 * 1000;
-  const total = snapshot.gpus.length, available = snapshot.gpus.filter(g => gpuState(g) === 'available').length;
-  let text = `可用 ${available}/${total}`;
-  if (!snapshot.at) text = '等待快照';
-  else if (snapshot.error) text = '显卡未知';
-  else if (!total) text = '无显卡';
-  else if (!n.online || stale) text = `可用 —/${total}`;
-  return { snapshot, stale, total, available, text };
+  const states = snapshot.gpus.map(gpuState);
+  const available = states.filter(state => state === 'available').length;
+  const unknown = states.filter(state => state === 'unknown').length;
+  return { snapshot, stale, total: states.length, available, unknown };
 }
-function gpuAvailability(n) {
-  const summary = gpuSummary(n), badge = el('span', summary.text, 'gpu-availability');
-  badge.title = summary.snapshot.at ? `显卡快照：${date(summary.snapshot.at)}${summary.snapshot.legacy ? ' · 旧版节点上报' : ' · 每 20 分钟采集'}${!n.online ? ' · 节点离线' : summary.stale ? ' · 快照已过期' : ''}${summary.snapshot.error ? ` · ${summary.snapshot.error}` : ''}` : '等待节点上报显卡快照';
+function gpuAvailability(n, { ratioOnly = false } = {}) {
+  const { snapshot, stale, available, total, unknown } = gpuSummary(n);
+  const ratio = `${available}/${total}`;
+  if (ratioOnly && (!n.online || stale || snapshot.error || !total || unknown)) return null;
+  let text = ratio;
+  if (!ratioOnly) {
+    if (!snapshot.at) text = '等待快照';
+    else if (snapshot.error) text = '显卡未知';
+    else if (!total) text = '无显卡';
+    else if (!n.online || stale) text = `可用 —/${total}`;
+    else text = `可用 ${ratio}`;
+  }
+  const badge = el('span', text, 'gpu-availability');
+  const sampledAt = date(snapshot.at);
+  if (ratioOnly) badge.setAttribute('aria-label', `${total} 张显卡中 ${available} 张可用`);
+  badge.title = snapshot.at ? `显卡快照：${sampledAt}${snapshot.legacy ? ' · 旧版节点上报' : ' · 每 20 分钟采集'}${!n.online ? ' · 节点离线' : stale ? ' · 快照已过期' : ''}${snapshot.error ? ` · ${snapshot.error}` : ''}` : '等待节点上报显卡快照';
   return badge;
 }
 function detailID() {
@@ -94,7 +104,7 @@ function gpuCard(g) {
   return card;
 }
 function renderGPUs(n) {
-  const { snapshot, stale, available, total } = gpuSummary(n), section = el('section', undefined, 'workspace detail-section');
+  const { snapshot, stale, available, total, unknown } = gpuSummary(n), section = el('section', undefined, 'workspace detail-section');
   const head = el('div', undefined, 'workspace-head'), intro = el('div');
   intro.append(el('h2', '显卡占用快照'), el('p', snapshot.at ? `采集于 ${date(snapshot.at)}${snapshot.legacy ? ' · 旧版节点上报' : ' · 每 20 分钟采集'}` : '等待节点首次采集', 'muted'));
   head.append(intro); section.append(head);
@@ -105,12 +115,11 @@ function renderGPUs(n) {
   if (snapshot.error) body.append(el('p', snapshot.error, 'snapshot-warning'));
   if (total && !snapshot.error) {
     const summary = el('div', undefined, 'snapshot-summary');
-    const counts = [[`${available}`, '可用'], [`${snapshot.gpus.filter(g => gpuState(g) === 'busy').length}`, '占用中'], [`${snapshot.gpus.filter(g => gpuState(g) === 'unknown').length}`, '未知']];
+    const counts = [[`${available}`, '可用'], [`${total - available - unknown}`, '占用中'], [`${unknown}`, '未知']];
     for (const [value, label] of counts) { const count = el('div'); count.append(el('strong', value), el('span', label)); summary.append(count); }
     body.append(summary);
     const grid = el('div', undefined, 'gpu-grid'); for (const g of snapshot.gpus) grid.append(gpuCard(g)); body.append(grid);
   } else if (!snapshot.error) body.append(el('p', snapshot.at ? '本次快照未检测到 NVIDIA 显卡。' : '节点连接后将自动采集首个显卡快照。', 'detail-empty'));
-  body.append(el('p', '可用口径：利用率低于 10%，且已用显存低于 1 GiB。按快照估算，不代表资源预留；未知数据不计为可用。', 'snapshot-caption'));
   section.append(body); return section;
 }
 function historyPercent(day, key) { return day.checks > 0 ? Math.min(100, Math.max(0, day[key] / day.checks * 100)) : null; }
@@ -154,7 +163,7 @@ function renderHistory(n) {
   body.append(timeline, dateLabel, note);
   const legend = el('div', undefined, 'history-legend');
   for (const [cls, label] of [['good', '≥95%'], ['partial', '部分可用'], ['bad', '0%'], ['unknown', '未采样']]) { const item = el('span', label); item.prepend(el('i', undefined, cls)); legend.append(item); }
-  body.append(legend, el('p', '点击或用键盘选中日期可查看当日详情。仅统计控制台运行期间的观察结果，未采样不等于离线。', 'snapshot-caption'));
+  body.append(legend);
   if (!checks) body.append(el('p', '尚无历史采样，连接后会自动积累记录。', 'detail-empty'));
   const selected = days.find(day => day.date === historySelection) || [...days].reverse().find(day => day.checks) || days[days.length - 1];
   if (selected) select(selected);
@@ -258,7 +267,9 @@ async function refreshNodes() {
     const actions = el('div', undefined, 'actions node-actions'), operations = el('div', undefined, 'actions node-operations'), overview = el('div', undefined, 'actions node-overview');
     const connect = button('SSH 连接', () => openSSH(n.id), 'primary'); connect.disabled = !n.ssh_ready;
     operations.append(connect);
-    overview.append(gpuAvailability(n), button('详情', () => openNodeDetails(n.id), 'secondary detail-button'));
+    const availability = gpuAvailability(n, { ratioOnly: true });
+    if (availability) overview.append(availability);
+    overview.append(button('详情', () => openNodeDetails(n.id), 'secondary detail-button'));
     actions.append(operations, overview);
     head.append(info, actions); row.append(head);
     if (n.hub_paused || n.forwarding_paused || n.node_paused) row.append(el('p', `暂停来源：${[n.hub_paused && 'VPS 全局', n.forwarding_paused && 'VPS 节点设置', n.node_paused && '节点本机'].filter(Boolean).join('、')}`, 'muted'));
