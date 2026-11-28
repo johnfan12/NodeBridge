@@ -10,7 +10,7 @@ import (
 func TestEmbeddedWebIsServedWithoutRedirects(t *testing.T) {
 	s := httptest.NewServer(Handler())
 	defer s.Close()
-	for _, path := range []string{"/", "/index.html", "/admin", "/admin/", "/admin.html", "/app.js", "/style.css"} {
+	for _, path := range []string{"/", "/index.html", "/admin", "/admin/", "/admin.html", "/app.js", "/style.css", "/favicon.svg"} {
 		r, err := s.Client().Get(s.URL + path)
 		if err != nil {
 			t.Fatal(err)

@@ -143,35 +143,31 @@ func fetch(ctx context.Context, client *http.Client, rawURL string, limit int64)
 	return nil, fmt.Errorf("下载失败，已尝试三次: %w", last)
 }
 
-// Both the manifest and archive are obtained independently over verified HTTPS
-// from the fixed repository. No hash, URL, or executable is accepted from a job.
+// The worker always obtains the manifest over verified HTTPS from the fixed repository.
 func Download(ctx context.Context, client *http.Client, version, arch, destination string, stage func(string)) error {
+	return download(ctx, client, version, arch, destination, stage, "")
+}
+
+func download(ctx context.Context, client *http.Client, version, arch, destination string, stage func(string), cacheListen string) error {
 	if !ValidVersion(version) || (arch != "amd64" && arch != "arm64") {
 		return errors.New("版本或架构不支持")
 	}
-	base := Repository + "/releases/download/" + version + "/"
 	stage("checking")
-	sums, err := fetch(ctx, client, base+"SHA256SUMS", 64*1024)
+	expected, err := archiveDigest(ctx, client, version, arch)
 	if err != nil {
 		return err
 	}
-	asset := "nodebridge-linux-" + arch + ".tar.gz"
-	expected := ""
-	for _, line := range strings.Split(string(sums), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 2 && strings.TrimPrefix(fields[1], "*") == asset {
-			if expected != "" {
-				return errors.New("重复的发布校验记录")
-			}
-			expected = fields[0]
+	stage("downloading")
+	var data []byte
+	if cacheListen != "" {
+		data, err = readLocalArchive(ctx, cacheListen, version, arch)
+		if err != nil {
+			data = nil
 		}
 	}
-	digest, err := hex.DecodeString(expected)
-	if err != nil || len(digest) != sha256.Size {
-		return errors.New("发布校验和缺失或无效")
+	if data == nil {
+		data, err = fetchArchive(ctx, client, version, arch)
 	}
-	stage("downloading")
-	data, err := fetch(ctx, client, base+asset, 128*1024*1024)
 	if err != nil {
 		return err
 	}
@@ -181,6 +177,79 @@ func Download(ctx context.Context, client *http.Client, version, arch, destinati
 		return errors.New("安装包 SHA-256 不匹配，已停止更新")
 	}
 	return extractBinary(bytes.NewReader(data), destination)
+}
+
+func archiveDigest(ctx context.Context, client *http.Client, version, arch string) (string, error) {
+	base := Repository + "/releases/download/" + version + "/"
+	sums, err := fetch(ctx, client, base+"SHA256SUMS", 64*1024)
+	if err != nil {
+		return "", err
+	}
+	asset := "nodebridge-linux-" + arch + ".tar.gz"
+	expected := ""
+	for _, line := range strings.Split(string(sums), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && strings.TrimPrefix(fields[1], "*") == asset {
+			if expected != "" {
+				return "", errors.New("重复的发布校验记录")
+			}
+			expected = fields[0]
+		}
+	}
+	digest, err := hex.DecodeString(expected)
+	if err != nil || len(digest) != sha256.Size {
+		return "", errors.New("发布校验和缺失或无效")
+	}
+	return expected, nil
+}
+
+// FetchVerifiedArchive validates a new cache entry before it is shared.
+func FetchVerifiedArchive(ctx context.Context, client *http.Client, version, arch string) ([]byte, error) {
+	data, err := fetchArchive(ctx, client, version, arch)
+	if err != nil {
+		return nil, err
+	}
+	expected, err := archiveDigest(ctx, client, version, arch)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != expected {
+		return nil, errors.New("缓存包校验失败")
+	}
+	return data, nil
+}
+
+func fetchArchive(ctx context.Context, client *http.Client, version, arch string) ([]byte, error) {
+	if !ValidVersion(version) || (arch != "amd64" && arch != "arm64") {
+		return nil, errors.New("版本或架构不支持")
+	}
+	return fetch(ctx, client, Repository+"/releases/download/"+version+"/nodebridge-linux-"+arch+".tar.gz", 128<<20)
+}
+
+func readLocalArchive(ctx context.Context, listen, version, arch string) ([]byte, error) {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil || !net.ParseIP(host).IsLoopback() {
+		return nil, errors.New("缓存仅允许回环地址")
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", "http://"+listen+"/api/update/archive/"+version+"/"+arch, nil)
+	if err != nil {
+		return nil, err
+	}
+	c := http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 4 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := c.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return nil, errors.New("缓存不可用")
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, (128<<20)+1))
+	if len(data) > 128<<20 {
+		return nil, errors.New("安装包过大")
+	}
+	return data, err
 }
 
 func extractBinary(reader io.Reader, destination string) error {

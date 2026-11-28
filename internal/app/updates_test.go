@@ -15,7 +15,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -92,7 +94,7 @@ func TestAdminUpdateControlAndNodeVersionPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := &http.Cookie{Name: "nodebridge_session", Value: "reader-token"}
-	for _, route := range []struct{ method, path string }{{"GET", "/api/updates"}, {"POST", "/api/updates/check"}, {"POST", "/api/updates/hub"}, {"POST", "/api/nodes/" + id + "/update"}} {
+	for _, route := range []struct{ method, path string }{{"GET", "/api/updates"}, {"POST", "/api/updates/check"}, {"POST", "/api/updates/hub"}, {"POST", "/api/updates/rollout"}, {"POST", "/api/nodes/" + id + "/update"}} {
 		for _, cookie := range []*http.Cookie{nil, reader} {
 			r := f.request(t, route.method, route.path, map[string]string{"version": "v0.6.0"}, cookie)
 			want := 401
@@ -263,5 +265,146 @@ func TestUpdatesBrowserFixture(t *testing.T) {
 			return
 		case <-time.After(200 * time.Millisecond):
 		}
+	}
+}
+
+func TestRolloutGatesOtherNodeOnSuccessfulReconnect(t *testing.T) {
+	for _, phase := range []string{"succeeded", "rolled_back"} {
+		t.Run(phase, func(t *testing.T) {
+			f, other, _ := updateFixture(t)
+			dir := t.TempDir()
+			cfg, err := InitNode(dir, "127.0.0.1:9899", 22)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, stop := context.WithCancel(f.ctx)
+			first := NewNode(ctx, dir, cfg)
+			first.version = "v0.5.0"
+			first.updates.StateDir = t.TempDir()
+			enableTestUpdates(first.updates)
+			if err = first.Pair(f.invite(t, "首台")); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			go func() { first.Run(); close(done) }()
+			t.Cleanup(func() { stop(); <-done })
+			cfg = first.config
+			waitFor(t, func() bool {
+				f.hub.mu.Lock()
+				defer f.hub.mu.Unlock()
+				l := f.hub.live[cfg.NodeID]
+				return l != nil && l.status.UpdaterReady
+			})
+			r := f.request(t, "POST", "/api/updates/check", map[string]any{}, f.cookie)
+			r.Body.Close()
+			args := map[string]string{"version": "v0.6.0", "first": cfg.NodeID}
+			r = f.request(t, "POST", "/api/updates/rollout", args, f.cookie)
+			if r.StatusCode != 202 {
+				t.Fatal(readBody(r))
+			}
+			r.Body.Close()
+			r = f.request(t, "POST", "/api/updates/rollout", args, f.cookie)
+			if r.StatusCode != 409 {
+				t.Fatal(readBody(r))
+			}
+			r.Body.Close()
+			var job updater.Request
+			waitFor(t, func() bool {
+				b, _ := os.ReadFile(filepath.Join(dir, "update-request.json"))
+				return json.Unmarshal(b, &job) == nil
+			})
+			status := updater.Status{ID: job.ID, Version: job.Version, Phase: phase, At: time.Now()}
+			if err := WriteJSON(filepath.Join(first.updates.StateDir, "status.json"), status); err != nil {
+				t.Fatal(err)
+			}
+			first.reportWake <- struct{}{}
+			waitFor(t, func() bool {
+				f.hub.mu.Lock()
+				defer f.hub.mu.Unlock()
+				return f.hub.live[cfg.NodeID].status.Update.Phase == phase
+			})
+			otherRequest := filepath.Join(other.dir, "update-request.json")
+			if phase == "succeeded" {
+				time.Sleep(1200 * time.Millisecond)
+				if _, err := os.Stat(otherRequest); !os.IsNotExist(err) {
+					t.Fatal("old session released next job")
+				}
+				stop()
+				<-done
+				newCtx, cancel := context.WithCancel(f.ctx)
+				replacement := NewNode(newCtx, dir, cfg)
+				replacement.version = job.Version
+				replacement.updates.StateDir = first.updates.StateDir
+				enableTestUpdates(replacement.updates)
+				halted := make(chan struct{})
+				go func() { replacement.Run(); close(halted) }()
+				t.Cleanup(func() { cancel(); <-halted })
+				waitFor(t, func() bool { b, _ := os.ReadFile(otherRequest); return json.Unmarshal(b, &job) == nil })
+				// Complete the test with a failure on the second machine.
+				status.ID = job.ID
+				status.Phase = "failed"
+				if err = WriteJSON(filepath.Join(other.updates.StateDir, "status.json"), status); err != nil {
+					t.Fatal(err)
+				}
+				other.reportWake <- struct{}{}
+			}
+			waitFor(t, func() bool {
+				var b *store.Rollout
+				f.hub.Store.View(func(s store.State) error { b = s.Rollout; return nil })
+				return b != nil && !b.Running && ((phase == "succeeded" && b.Completed == 1) || (phase == "rolled_back" && b.Completed == 0))
+			})
+			if phase == "rolled_back" {
+				if _, err = os.Stat(otherRequest); !os.IsNotExist(err) {
+					t.Fatal("roll back released next job")
+				}
+			}
+		})
+	}
+}
+
+func TestSharedArchiveViaPairedTunnel(t *testing.T) {
+	f, n, id := updateFixture(t)
+	payload := []byte("shared package")
+	digest := sha256.Sum256(payload)
+	arch := runtime.GOARCH
+	downloads := atomic.Int32{}
+	f.hub.releaseClient = &http.Client{Transport: updateRoundTrip(func(r *http.Request) (*http.Response, error) {
+		var body []byte
+		switch filepath.Base(r.URL.Path) {
+		case "SHA256SUMS":
+			body = []byte(fmt.Sprintf("%x  nodebridge-linux-%s.tar.gz\n", digest, arch))
+		case "nodebridge-linux-" + arch + ".tar.gz":
+			body = payload
+			downloads.Add(1)
+		default:
+			t.Errorf("unexpected URL %s", r.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(body))}, nil
+	})}
+	local := httptest.NewServer(n.Handler())
+	defer local.Close()
+	get := func(want int) {
+		t.Helper()
+		r, err := http.Get(local.URL + "/api/update/archive/v0.6.0/" + arch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		b, err := io.ReadAll(r.Body)
+		if err != nil || r.StatusCode != want || want == 200 && !bytes.Equal(b, payload) {
+			t.Fatalf("archive HTTP %d: %q %v", r.StatusCode, b, err)
+		}
+	}
+	get(502)
+	if err := f.hub.Store.Update(func(s *store.State) error {
+		s.UpdateTasks = map[string]updater.Status{id: {Version: "v0.6.0", Phase: "checking"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	get(200)
+	get(200)
+	if downloads.Load() != 1 {
+		t.Fatalf("downloaded %d times", downloads.Load())
 	}
 }

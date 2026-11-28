@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <title>NodeBridge · 管理控制台</title><link rel="stylesheet" href="/style.css">
   <script defer src="/app.js"></script>
 </head>
@@ -48,6 +49,7 @@
           <div class="workspace-body update-intro"><p>检查版本后，手动选择需要升级的控制台或节点。下载期间服务继续运行；安装重启时，对应 SSH 会话会断开。</p><p id="update-feedback" role="status" aria-live="polite" class="muted"></p></div>
           <div id="update-hub"></div>
           <div class="workspace-head announcement-list-head"><h2>节点版本</h2><span id="update-node-count" class="muted"></span></div>
+          <div class="workspace-body"><label for="rollout-first">首台验证节点</label> <select id="rollout-first"></select> <button id="rollout-start" type="button" class="primary" disabled>一键升级节点</button><p id="rollout-status" role="status" class="muted"></p></div>
           <div id="update-nodes"></div>
         </section>
         <section id="panel-activity" role="tabpanel" aria-labelledby="tab-activity" hidden><div class="workspace-head"><h2>最近操作</h2><button id="audit-refresh" type="button" class="secondary">刷新</button></div><div id="audit" class="audit workspace-body"></div></section>

@@ -74,8 +74,18 @@ type Site struct {
 	Expires        time.Time
 	CredentialHash string
 }
+type Rollout struct {
+	ID        string `json:"id"`
+	Version   string `json:"version"`
+	Running   bool   `json:"running"`
+	Total     int    `json:"total"`
+	Completed int    `json:"completed"`
+	Message   string `json:"message"`
+}
+
 type State struct {
-	Sites map[string]Site `json:"sites,omitempty"`
+	Rollout *Rollout        `json:"rollout,omitempty"`
+	Sites   map[string]Site `json:"sites,omitempty"`
 
 	UpdateTasks      map[string]updater.Status `json:"update_tasks,omitempty"`
 	LegacyTCPProxies json.RawMessage           `json:"proxies,omitempty"`

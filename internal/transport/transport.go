@@ -9,10 +9,11 @@ import (
 )
 
 const (
-	SSH         byte = 1
-	Status      byte = 2
-	Update      byte = 4
-	ReleaseDial byte = 5
+	SSH            byte = 1
+	Status         byte = 2
+	Update         byte = 4
+	ReleaseDial    byte = 5
+	ReleaseArchive byte = 6
 )
 
 func Config() *yamux.Config {

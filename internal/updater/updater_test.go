@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -265,5 +266,33 @@ func TestUpgradeDirectoryPermissions(t *testing.T) {
 			t.Fatal(err)
 		}
 		verify()
+	}
+}
+
+func TestWorkerIndependentlyVerifiesCachedArchive(t *testing.T) {
+	data := releaseArchive(t, "v0.6.0")
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(data) }))
+	defer local.Close()
+	for _, bad := range []bool{false, true} {
+		client := fakeRelease(t, data, bad)
+		upstream := client.Transport
+		client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+			if !strings.HasSuffix(r.URL.Path, "/SHA256SUMS") {
+				t.Error("worker fetched archive despite cache hit")
+			}
+			return upstream.RoundTrip(r)
+		})
+		dest := filepath.Join(t.TempDir(), "nodebridge")
+		err := download(context.Background(), client, "v0.6.0", "amd64", dest, func(string) {}, local.Listener.Addr().String())
+		if bad {
+			if err == nil {
+				t.Fatal("untrusted cache accepted")
+			}
+			if _, e := os.Stat(dest); !os.IsNotExist(e) {
+				t.Fatal("untrusted cache extracted")
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
 	}
 }

@@ -153,6 +153,7 @@ func (w *Worker) Run(ctx context.Context) (result error) {
 	if !Newer(request.Version, current) {
 		return errors.New("只允许安装高于当前二进制的正式版本")
 	}
+	cacheListen := ""
 	if w.Client == nil {
 		var dial func(context.Context, string, string) (net.Conn, error)
 		if w.Mode == "node" {
@@ -160,6 +161,7 @@ func (w *Worker) Run(ctx context.Context) (result error) {
 			if err != nil {
 				return err
 			}
+			cacheListen = c.Listen
 			dial, err = RelayDial(c.Listen)
 			if err != nil {
 				return err
@@ -178,7 +180,7 @@ func (w *Worker) Run(ctx context.Context) (result error) {
 	}
 	defer os.RemoveAll(work)
 	candidate := filepath.Join(work, "nodebridge")
-	if err = Download(ctx, w.Client, request.Version, runtime.GOARCH, candidate, stage); err != nil {
+	if err = download(ctx, w.Client, request.Version, runtime.GOARCH, candidate, stage, cacheListen); err != nil {
 		return err
 	}
 	v, err := binaryVersion(ctx, candidate)

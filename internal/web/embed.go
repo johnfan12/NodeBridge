@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-//go:embed index.html admin.html app.js style.css
+//go:embed index.html admin.html app.js style.css favicon.svg
 var files embed.FS
 
 func Handler() http.Handler {
@@ -24,7 +24,7 @@ func Handler() http.Handler {
 		if name == "/admin" || name == "/admin/" {
 			name = "/admin.html"
 		}
-		if name != "/admin.html" && name != "/index.html" && name != "/app.js" && name != "/style.css" {
+		if name != "/admin.html" && name != "/index.html" && name != "/app.js" && name != "/style.css" && name != "/favicon.svg" {
 			http.NotFound(w, r)
 			return
 		}

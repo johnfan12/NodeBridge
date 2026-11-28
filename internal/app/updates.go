@@ -42,11 +42,13 @@ func (h *Hub) checkUpdate(w http.ResponseWriter, r *http.Request, u store.User) 
 func (h *Hub) updateOverview(w http.ResponseWriter, r *http.Request, u store.User) {
 	var nodes []store.Node
 	var tasks map[string]updater.Status
+	var rollout *store.Rollout
 	if err := h.Store.View(func(s store.State) error {
 		for _, n := range s.Nodes {
 			nodes = append(nodes, n)
 		}
 		tasks = s.UpdateTasks
+		rollout = s.Rollout
 		return nil
 	}); err != nil {
 		fail(w, 500, "读取版本状态失败")
@@ -91,7 +93,7 @@ func (h *Hub) updateOverview(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	h.mu.Unlock()
 	ready, issue := h.updates.Readiness()
-	respond(w, 200, map[string]any{"latest": latest, "hub": map[string]any{"version": h.version, "arch": runtime.GOARCH, "updater_ready": ready, "updater_issue": issue, "update": hubStatus}, "nodes": rows})
+	respond(w, 200, map[string]any{"rollout": rollout, "latest": latest, "hub": map[string]any{"version": h.version, "arch": runtime.GOARCH, "updater_ready": ready, "updater_issue": issue, "update": hubStatus}, "nodes": rows})
 }
 
 func (h *Hub) startUpdate(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -109,13 +111,25 @@ func (h *Hub) startUpdate(w http.ResponseWriter, r *http.Request, u store.User) 
 		return
 	}
 	id := r.PathValue("id")
+	request, _, err := h.queueUpdate(id, p.Version, u.Username, "")
+	if err != nil {
+		fail(w, 409, err.Error())
+		return
+	}
+	respond(w, 202, request)
+}
+
+func (h *Hub) queueUpdate(id, version, actor, rolloutID string) (updater.Request, *yamux.Session, error) {
 	target := id
 	if target == "" {
 		target = "hub"
 	}
-	request := updater.Request{ID: randomToken(), Version: p.Version}
+	request := updater.Request{ID: randomToken(), Version: version}
 	// Persist an audit intent before handing off to an independent root service.
 	if err := h.Store.Update(func(s *store.State) error {
+		if s.Rollout != nil && s.Rollout.Running && s.Rollout.ID != rolloutID {
+			return errors.New("批量升级进行中，请等待完成")
+		}
 		if id != "" {
 			if _, ok := s.Nodes[id]; !ok {
 				return errors.New("节点不存在")
@@ -127,18 +141,18 @@ func (h *Hub) startUpdate(w http.ResponseWriter, r *http.Request, u store.User) 
 		if old := s.UpdateTasks[target]; updater.Busy(old.Phase) && time.Since(old.At) < 15*time.Minute {
 			return errors.New("目标已有升级任务，请等待完成")
 		}
-		s.UpdateTasks[target] = updater.Status{ID: request.ID, Version: p.Version, Phase: "queued", At: time.Now().UTC()}
-		s.Record(u.Username, "update.request", target+" "+p.Version)
+		s.UpdateTasks[target] = updater.Status{ID: request.ID, Version: version, Phase: "queued", At: time.Now().UTC()}
+		s.Record(actor, "update.request", target+" "+version)
 		return nil
 	}); err != nil {
-		fail(w, 409, err.Error())
-		return
+		return request, nil, err
 	}
 	var err error
+	var session *yamux.Session
 	if id == "" {
 		err = h.updates.Queue(request, h.version)
 	} else {
-		err = h.sendNodeUpdate(id, request)
+		session, err = h.sendNodeUpdate(id, request)
 	}
 	if err != nil {
 		_ = h.Store.Update(func(s *store.State) error {
@@ -148,16 +162,15 @@ func (h *Hub) startUpdate(w http.ResponseWriter, r *http.Request, u store.User) 
 				v.Message = err.Error()
 				s.UpdateTasks[target] = v
 			}
-			s.Record(u.Username, "update.rejected", target)
+			s.Record(actor, "update.rejected", target)
 			return nil
 		})
-		fail(w, 409, err.Error())
-		return
+		return request, nil, err
 	}
-	respond(w, 202, request)
+	return request, session, nil
 }
 
-func (h *Hub) sendNodeUpdate(id string, request updater.Request) error {
+func (h *Hub) sendNodeUpdate(id string, request updater.Request) (*yamux.Session, error) {
 	h.mu.Lock()
 	l := h.live[id]
 	var session *yamux.Session
@@ -166,31 +179,31 @@ func (h *Hub) sendNodeUpdate(id string, request updater.Request) error {
 	}
 	h.mu.Unlock()
 	if session == nil {
-		return errors.New("节点离线、版本过旧，或尚未安装更新执行器")
+		return nil, errors.New("节点离线、版本过旧，或尚未安装更新执行器")
 	}
 	s, err := session.OpenStream()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer s.Close()
 	s.SetDeadline(time.Now().Add(10 * time.Second))
 	if _, err = s.Write([]byte{transport.Update}); err != nil {
-		return err
+		return nil, err
 	}
 	if err = json.NewEncoder(s).Encode(request); err != nil {
-		return err
+		return nil, err
 	}
 	var ack struct {
 		Accepted bool   `json:"accepted"`
 		Error    string `json:"error"`
 	}
 	if err = json.NewDecoder(io.LimitReader(s, 4096)).Decode(&ack); err != nil {
-		return err
+		return nil, err
 	}
 	if !ack.Accepted {
-		return errors.New(ack.Error)
+		return nil, errors.New(ack.Error)
 	}
-	return nil
+	return session, nil
 }
 
 func (n *Node) receiveUpdate(s *yamux.Stream) {
@@ -265,6 +278,7 @@ func (h *Hub) nodeStatus(id string, session *yamux.Session, s *yamux.Stream) {
 		}
 		state.Nodes[id] = n
 		if task, ok := state.UpdateTasks[id]; ok && task.ID == status.Update.ID && task.Phase != status.Update.Phase {
+			status.Update.At = time.Now().UTC()
 			state.UpdateTasks[id] = status.Update
 			if !updater.Busy(status.Update.Phase) {
 				state.Record("node", "update."+status.Update.Phase, id+" "+task.Version)

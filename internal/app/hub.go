@@ -65,6 +65,7 @@ type Hub struct {
 	stopMonitor    chan struct{}
 	monitorDone    chan struct{}
 	updates        *updater.Manager
+	cacheMu        sync.Mutex
 	updateMu       sync.Mutex
 	latest         updater.Release
 	releaseClient  *http.Client
@@ -97,6 +98,10 @@ func NewHub(ctx context.Context, dir string, c Config) (*Hub, error) {
 		}
 	}
 	err = s.Update(func(state *store.State) error {
+		if state.Rollout != nil && state.Rollout.Running {
+			state.Rollout.Running = false
+			state.Rollout.Message = "控制台已重启，批量升级已停止。请核对节点状态后重新发起。"
+		}
 		if len(state.Users) > 0 {
 			return nil
 		}
@@ -259,6 +264,7 @@ func (h *Hub) Handler() http.Handler {
 	mux.Handle("GET /api/nodes", h.auth(false, h.nodes))
 	mux.Handle("GET /api/updates", h.auth(true, h.updateOverview))
 	mux.Handle("POST /api/updates/check", h.auth(true, h.checkUpdate))
+	mux.Handle("POST /api/updates/rollout", h.auth(true, h.startRollout))
 	mux.Handle("POST /api/updates/hub", h.auth(true, h.startUpdate))
 	mux.Handle("POST /api/nodes/{id}/update", h.auth(true, h.startUpdate))
 	mux.Handle("GET /api/announcements", h.auth(false, h.announcements))
@@ -603,13 +609,20 @@ func (h *Hub) connect(w http.ResponseWriter, r *http.Request) {
 			stream.Close()
 			continue
 		}
-		if kind[0] != transport.ReleaseDial {
+		if kind[0] != transport.ReleaseDial && kind[0] != transport.ReleaseArchive {
 			stream.Close()
 			continue
 		}
 		select {
 		case streamCapacity <- struct{}{}:
-			go func() { defer func() { <-streamCapacity; stream.Close() }(); h.releaseStream(stream) }()
+			go func() {
+				defer func() { <-streamCapacity; stream.Close() }()
+				if kind[0] == transport.ReleaseArchive {
+					h.serveArchive(id, stream)
+				} else {
+					h.releaseStream(stream)
+				}
+			}()
 		default:
 			stream.Close()
 		}

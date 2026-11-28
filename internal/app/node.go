@@ -132,6 +132,7 @@ func (n *Node) Handler() http.Handler {
 	mux.HandleFunc("GET /api/config", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, map[string]string{"mode": "node", "version": n.version})
 	})
+	mux.HandleFunc("GET /api/update/archive/{version}/{arch}", n.updateArchive)
 	mux.HandleFunc("GET /api/update/relay", n.updateRelay)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, map[string]any{"ok": true, "mode": "node", "version": n.version})

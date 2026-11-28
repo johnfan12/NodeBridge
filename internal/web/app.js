@@ -388,7 +388,7 @@ function newerVersion(a, b) {
   for (let i = 1; i <= 3; i++) if (+x[i] !== +y[i]) return +x[i] > +y[i];
   return false;
 }
-function updateRow(item, latest, hub = false) {
+function updateRow(item, latest, hub = false, locked = false) {
   const row = el('article', undefined, 'update-row'), info = el('div', undefined, 'node-info'); row.dataset.nodeId = hub ? 'hub' : item.id;
   const title = el('div', undefined, 'node-title'); title.append(el('h3', hub ? '控制台 Hub' : item.name));
   if (!hub) title.append(el('span', item.online ? '在线' : '离线', `badge ${item.online ? 'good' : ''}`));
@@ -399,7 +399,7 @@ function updateRow(item, latest, hub = false) {
   if (!item.version) info.append(el('p', '版本尚未上报；旧版节点需先运行一次新版安装命令。', 'muted'));
   else if (!item.updater_ready && (hub || item.online)) info.append(el('p', item.updater_issue || '执行器未就绪，请检查更新监听器状态和更新服务日志。', 'muted'));
   else if (!hub && !item.online) info.append(el('p', '节点上线后可执行升级。', 'muted'));
-  const canUpdate = item.updater_ready && (hub || item.online) && newerVersion(latest.version, item.version) && !busy;
+  const canUpdate = !locked && item.updater_ready && (hub || item.online) && newerVersion(latest.version, item.version) && !busy;
   const action = button(busy ? '升级进行中…' : '升级', async () => {
     const scope = hub ? '此 VPS 上的 NodeBridge 服务' : `节点「${item.name}」`;
     if (!confirm(`将${scope}从 ${item.version} 更新到 ${latest.version}？安装时会重启服务并断开对应 SSH 会话。`)) return;
@@ -418,15 +418,32 @@ async function refreshUpdates() {
     const link = el('a', latest.version); link.href = latest.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
     $('update-latest').append(el('span', '最新正式版 '), link, el('span', ` · 检查于 ${date(latest.checked_at)}`));
   } else $('update-latest').textContent = '点击“检查更新”获取最新正式版本。';
-  const hubFocus = listFocus($('update-hub')); $('update-hub').replaceChildren(updateRow(data.hub, latest, true)); restoreListFocus($('update-hub'), hubFocus);
+  const hubFocus = listFocus($('update-hub')); $('update-hub').replaceChildren(updateRow(data.hub, latest, true, data.rollout?.running)); restoreListFocus($('update-hub'), hubFocus);
   content.replaceChildren(); $('update-node-count').textContent = `${data.nodes.length} 台服务器`;
-  for (const item of data.nodes) content.append(updateRow(item, latest));
+  for (const item of data.nodes) content.append(updateRow(item, latest, false, data.rollout?.running));
   if (!data.nodes.length) content.append(el('p', '接入节点后，会在这里显示版本和升级状态。', 'workspace-body muted'));
+  const first = $('rollout-first'), previous = first.value;
+  const candidates = data.nodes.filter(n => n.online && n.updater_ready && newerVersion(latest.version, n.version) && !updateBusy(n.update?.phase));
+  first.replaceChildren(...candidates.map(n => new Option(n.name, n.id)));
+  if (candidates.some(n => n.id === previous)) first.value = previous;
+  first.disabled = !candidates.length || !!data.rollout?.running;
+  const start = $('rollout-start');
+  start.disabled = first.disabled || updateBusy(data.hub.update?.phase);
+  start.dataset.version = latest.version || '';
+  $('rollout-status').textContent = data.rollout ? `${data.rollout.version} · 已验证 ${data.rollout.completed}/${data.rollout.total} 台 · ${data.rollout.message}` : '首台升级成功并重新连接后，依次升级其余可升级的在线节点。';
   restoreListFocus(content, focus); updatesKey = key;
   if (data.hub.update?.phase === 'succeeded' && data.hub.version !== config.version) {
     $('update-feedback').replaceChildren(el('span', '控制台已升级。'), button('刷新页面', () => location.reload()));
   }
 }
+on('rollout-start', 'click', async e => {
+  const first = $('rollout-first'), version = e.target.dataset.version;
+  if (!first.value || !confirm(`先升级「${first.selectedOptions[0].text}」，验证重连后依次升级其余可升级的在线节点到 ${version}？每台重启时会断开该节点的 SSH 会话。`)) return;
+  e.target.disabled = true;
+  try { await api('/api/updates/rollout', 'POST', { version, first: first.value }); }
+  catch (err) { $('update-feedback').textContent = err.message; }
+  finally { updatesKey = ''; await refreshUpdates(); }
+});
 on('check-update', 'click', async e => {
   e.target.disabled = true; $('update-feedback').textContent = '正在检查 GitHub 正式发布版本…';
   try { await api('/api/updates/check', 'POST', {}); $('update-feedback').textContent = '版本检查完成，请选择需要升级的服务。'; await refreshUpdates(); }
