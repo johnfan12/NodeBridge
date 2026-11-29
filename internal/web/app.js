@@ -47,16 +47,17 @@ function gpuState(g) {
 }
 function gpuSummary(n) {
   const snapshot = gpuSnapshot(n), age = Date.now() - new Date(snapshot.at).getTime();
-  const stale = !Number.isFinite(age) || age > gpuInterval + 60 * 1000 || age < -60 * 1000;
+  const hasSampleTime = !!snapshot.at && Number.isFinite(age) && age >= -60 * 1000;
+  const stale = !hasSampleTime || age > gpuInterval + 60 * 1000;
   const states = snapshot.gpus.map(gpuState);
   const available = states.filter(state => state === 'available').length;
   const unknown = states.filter(state => state === 'unknown').length;
-  return { snapshot, stale, total: states.length, available, unknown };
+  return { snapshot, hasSampleTime, stale, total: states.length, available, unknown };
 }
 function gpuAvailability(n, { ratioOnly = false } = {}) {
-  const { snapshot, stale, available, total, unknown } = gpuSummary(n);
+  const { snapshot, hasSampleTime, stale, available, total, unknown } = gpuSummary(n);
   const ratio = `${available}/${total}`;
-  if (ratioOnly && (!n.online || stale || snapshot.error || !total || unknown)) return null;
+  if (ratioOnly && (!n.online || !hasSampleTime || snapshot.error || !total || unknown)) return null;
   let text = ratio;
   if (!ratioOnly) {
     if (!snapshot.at) text = '等待快照';
@@ -67,7 +68,9 @@ function gpuAvailability(n, { ratioOnly = false } = {}) {
   }
   const badge = el('span', text, 'gpu-availability');
   const sampledAt = date(snapshot.at);
-  if (ratioOnly) badge.setAttribute('aria-label', `${total} 张显卡中 ${available} 张可用`);
+  if (ratioOnly) {
+    badge.setAttribute('aria-label', `${stale ? '上次快照：' : ''}${total} 张显卡中 ${available} 张可用`);
+  }
   badge.title = snapshot.at ? `显卡快照：${sampledAt}${snapshot.legacy ? ' · 旧版节点上报' : ' · 每 20 分钟采集'}${!n.online ? ' · 节点离线' : stale ? ' · 快照已过期' : ''}${snapshot.error ? ` · ${snapshot.error}` : ''}` : '等待节点上报显卡快照';
   return badge;
 }
