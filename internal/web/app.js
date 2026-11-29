@@ -8,7 +8,12 @@ let announcementsKey = '';
 let updatesKey = '';
 function show(id, visible = true) { const e = $(id); if (e) e.hidden = !visible; }
 function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
-function notice(message, error = false) { const target = $('ssh-dialog')?.open ? $('ssh-feedback') : $('notice'); target.textContent = message; target.className = error ? 'error' : ''; target.hidden = false; }
+function notice(message, error = false) {
+  let target = $('notice');
+  if ($('ssh-dialog')?.open) target = $('ssh-feedback');
+  if ($('rename-node-dialog')?.open) target = $('rename-node-feedback');
+  target.textContent = message; target.className = error ? 'error' : ''; target.hidden = false;
+}
 function button(text, action, cls = 'secondary') { const b = el('button', text, cls); b.type = 'button'; b.addEventListener('click', async () => { b.disabled = true; try { await action(); } catch (e) { notice(e.message, true); } finally { b.disabled = false; } }); return b; }
 async function api(path, method = 'GET', body) {
   const r = await fetch(path, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-NodeBridge-Request': '1' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -297,7 +302,7 @@ async function refreshAdminNodes() {
     title.append(el('h3', n.name), el('span', status.text, `badge ${status.cls}`));
     info.append(title, el('p', `${n.host}:${n.port}${n.version ? ` · ${n.version}` : ''}`, 'node-address'));
     const actions = el('div', undefined, 'actions');
-    actions.append(nodePauseButton(n), button('移除节点', async () => {
+    actions.append(button('重命名', () => openNodeRename(n)), nodePauseButton(n), button('移除节点', async () => {
       if (prompt(`输入「${n.name}」确认移除。配对凭证将撤销，SSH 会话将断开。`) !== n.name) return;
       await api(`/api/nodes/${encodeURIComponent(n.id)}`, 'DELETE', {}); notice('节点已移除'); await refreshAdminNodes();
     }, 'secondary danger destructive-action'));
@@ -306,6 +311,14 @@ async function refreshAdminNodes() {
     row.append(info, actions); content.append(row);
   }
   restoreListFocus(content, focus);
+}
+function openNodeRename(node) {
+  const form = $('rename-node-form');
+  form.elements.node.value = node.id;
+  form.elements.name.value = node.name;
+  show('rename-node-feedback', false);
+  $('rename-node-dialog').showModal();
+  form.elements.name.select();
 }
 async function refreshNode() {
   const s = await api('/api/node'); const content = $('local-status'); content.replaceChildren();
@@ -474,6 +487,17 @@ on('register-button', 'click', async () => {
 });
 form('pair-form', async (data, f) => { await api('/api/pair', 'POST', { link: data.get('link').trim() }); f.reset(); notice('配对成功'); await refreshNode(); });
 form('invite-form', async data => { const result = await api('/api/invites', 'POST', { name: data.get('name') }); $('pair-link').value = result.link; $('invite-expiry').textContent = `截止 ${date(result.expires)} · 单次使用`; show('invite-result'); });
+form('rename-node-form', async data => {
+  const name = data.get('name').trim();
+  if (!name) throw Error('请输入服务器名称');
+  show('rename-node-feedback', false);
+  await api(`/api/nodes/${encodeURIComponent(data.get('node'))}`, 'PATCH', { name });
+  $('rename-node-dialog').close();
+  notice('服务器已重命名');
+  await Promise.all([refreshAdminNodes(), refreshAudit()]);
+});
+on('rename-node-cancel', 'click', () => $('rename-node-dialog').close());
+on('rename-node-dialog', 'cancel', e => { if ($('rename-node-save').disabled) e.preventDefault(); });
 form('ssh-form', async data => {
   const n = nodes.find(n => n.id === data.get('node')); if (!n || !n.ssh_ready) throw Error('节点 SSH 尚未就绪，请等待连接或检查节点 SSH 服务');
   const user = data.get('username'); if (!/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}$/.test(user)) throw Error('Linux 用户名无效');
@@ -531,7 +555,7 @@ on('ssh-dialog', 'close', () => show('ssh-feedback', false));
 on('ssh-form', 'input', () => { show('ssh-result', false); show('ssh-feedback', false); });
 setInterval(async () => {
   if (refreshBusy || document.hidden) return; refreshBusy = true;
-  try { if (config.mode === 'node') {if ($('node-sites').hidden) await refreshNode(); else await refreshSite();} else if (me) { await Promise.all([adminPage ? refreshAdminNodes() : refreshNodes(), refreshAnnouncements(), ...(adminPage ? [refreshUpdates(), ...($('panel-sites').hidden ? [] : [refreshSites()])] : [])]); } } catch (e) { if (e.status === 401) { me = null; $('ssh-dialog')?.close(); show('dashboard', false); show('server-detail', false); show('admin-panel', false); show('auth'); $('toolbar').replaceChildren(); } else if (adminPage && $('tab-updates')?.getAttribute('aria-selected') === 'true') { $('update-feedback').textContent = '暂时无法连接控制台；升级重启期间会自动重试。'; } else notice(e.message, true); } finally { refreshBusy = false; }
+  try { if (config.mode === 'node') {if ($('node-sites').hidden) await refreshNode(); else await refreshSite();} else if (me) { await Promise.all([adminPage ? refreshAdminNodes() : refreshNodes(), refreshAnnouncements(), ...(adminPage ? [refreshUpdates(), ...($('panel-sites').hidden ? [] : [refreshSites()])] : [])]); } } catch (e) { if (e.status === 401) { me = null; $('ssh-dialog')?.close(); $('rename-node-dialog')?.close(); show('dashboard', false); show('server-detail', false); show('admin-panel', false); show('auth'); $('toolbar').replaceChildren(); } else if (adminPage && $('tab-updates')?.getAttribute('aria-selected') === 'true') { $('update-feedback').textContent = '暂时无法连接控制台；升级重启期间会自动重试。'; } else notice(e.message, true); } finally { refreshBusy = false; }
 }, 5000);
 boot().catch(e => { show('loading', false); notice(e.message, true); });
 

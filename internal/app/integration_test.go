@@ -308,6 +308,81 @@ func TestPairForwardReconnectAndRevoke(t *testing.T) {
 	r.Body.Close()
 }
 
+func TestRenameNode(t *testing.T) {
+	f, _, id := updateFixture(t)
+	var before store.Node
+	reader := &http.Cookie{Name: "nodebridge_session", Value: "rename-reader"}
+	if err := f.hub.Store.Update(func(s *store.State) error {
+		before = s.Nodes[id]
+		s.Users["rename-reader"] = store.User{Username: "rename-reader"}
+		s.Sessions[hashToken(reader.Value)] = store.Session{Username: "rename-reader", Expires: time.Now().Add(time.Hour)}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	route := "/api/nodes/" + id
+	name := strings.Repeat("算", 40)
+	check := func(path, value string, cookie *http.Cookie, want int) {
+		t.Helper()
+		r := f.request(t, "PATCH", path, map[string]string{"name": value}, cookie)
+		if body := readBody(r); r.StatusCode != want {
+			t.Fatalf("PATCH %s: got %d, want %d (%s)", path, r.StatusCode, want, body)
+		}
+	}
+	check(route, name, nil, 401)
+	check(route, name, reader, 403)
+	check(route, "   ", f.cookie, 400)
+	check(route, strings.Repeat("算", 101), f.cookie, 400)
+	check("/api/nodes/missing", name, f.cookie, 404)
+
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", itoa(before.Port)), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	echo := func() {
+		t.Helper()
+		if _, err := conn.Write([]byte("ping")); err != nil {
+			t.Fatal(err)
+		}
+		var payload [4]byte
+		if _, err := io.ReadFull(conn, payload[:]); err != nil || string(payload[:]) != "ping" {
+			t.Fatalf("SSH echo interrupted: %q, %v", payload, err)
+		}
+	}
+	echo()
+	check(route, " "+name+" ", f.cookie, 200)
+	check(route, name, f.cookie, 200)
+	echo()
+
+	r := f.request(t, "GET", "/api/nodes", nil, reader)
+	if body := readBody(r); r.StatusCode != 200 || !strings.Contains(body, name) {
+		t.Fatalf("overview did not show renamed node: %s", body)
+	}
+	if err := f.hub.Store.View(func(s store.State) error {
+		after := s.Nodes[id]
+		if after.Name != name || after.CredentialHash != before.CredentialHash || after.Port != before.Port {
+			t.Fatal("rename did not persist or changed pairing details")
+		}
+		var renames int
+		for _, entry := range s.Audit {
+			if entry.Action == "node.rename" {
+				renames++
+				if entry.Actor != "admin" || !strings.Contains(entry.Target, id) || !strings.Contains(entry.Target, before.Name) || !strings.Contains(entry.Target, name) {
+					t.Fatalf("unexpected rename audit entry: %+v", entry)
+				}
+			}
+		}
+		if renames != 1 {
+			t.Fatalf("expected one rename audit entry, got %d", renames)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestInviteAtomicityPortCollisionAndExpiration(t *testing.T) {
 	base := portPool(t, 3)
 	f := newFixture(t, base, base+2)

@@ -58,6 +58,15 @@
         <section id="panel-activity" role="tabpanel" aria-labelledby="tab-activity" hidden><div class="workspace-head"><h2>最近操作</h2><button id="audit-refresh" type="button" class="secondary">刷新</button></div><div id="audit" class="audit workspace-body"></div></section>
       </section>
     </section>
+    <dialog id="rename-node-dialog" class="connection-dialog" aria-labelledby="rename-node-title">
+      <div class="dialog-head"><h2 id="rename-node-title">重命名服务器</h2></div>
+      <p id="rename-node-feedback" role="alert" hidden></p>
+      <form id="rename-node-form" class="row">
+        <input type="hidden" name="node">
+        <label>服务器名称<input name="name" required maxlength="100" autofocus></label>
+        <div class="actions"><button id="rename-node-save" type="submit">保存</button><button id="rename-node-cancel" type="button" class="secondary">取消</button></div>
+      </form>
+    </dialog>
   </main>
 </body>
 </html>

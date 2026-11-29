@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"github.com/hashicorp/yamux"
@@ -274,6 +275,7 @@ func (h *Hub) Handler() http.Handler {
 	mux.Handle("PUT /api/forwarding", h.auth(true, h.setForwarding))
 	mux.Handle("PUT /api/nodes/{id}/forwarding", h.auth(true, h.setForwarding))
 	mux.Handle("POST /api/invites", h.auth(true, h.invite))
+	mux.Handle("PATCH /api/nodes/{id}", h.auth(true, h.renameNode))
 	mux.Handle("DELETE /api/nodes/{id}", h.auth(true, h.deleteNode))
 	mux.Handle("GET /api/users", h.auth(true, h.users))
 	mux.Handle("POST /api/users", h.auth(true, h.createUser))
@@ -502,6 +504,43 @@ func (h *Hub) enroll(w http.ResponseWriter, r *http.Request) {
 	}
 	go h.acceptSSH(id, ln)
 	respond(w, 201, map[string]any{"node_id": n.ID, "credential": credential, "port": n.Port, "name": n.Name})
+}
+
+func (h *Hub) renameNode(w http.ResponseWriter, r *http.Request, u store.User) {
+	var p struct {
+		Name string `json:"name"`
+	}
+	if !decode(w, r, &p) {
+		return
+	}
+	name := strings.TrimSpace(p.Name)
+	if name == "" || utf8.RuneCountInString(name) > 100 {
+		fail(w, 400, "节点名称应为 1–100 字符")
+		return
+	}
+	id := r.PathValue("id")
+	missing := errors.New("节点不存在")
+	err := h.Store.Update(func(s *store.State) error {
+		node, ok := s.Nodes[id]
+		if !ok {
+			return missing
+		}
+		if node.Name != name {
+			s.Record(u.Username, "node.rename", fmt.Sprintf("%s %q → %q", id, node.Name, name))
+			node.Name = name
+			s.Nodes[id] = node
+		}
+		return nil
+	})
+	if errors.Is(err, missing) {
+		fail(w, 404, missing.Error())
+		return
+	}
+	if err != nil {
+		fail(w, 500, "保存节点名称失败")
+		return
+	}
+	respond(w, 200, map[string]string{"name": name})
 }
 
 func (h *Hub) deleteNode(w http.ResponseWriter, r *http.Request, u store.User) {
