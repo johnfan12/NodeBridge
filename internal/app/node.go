@@ -286,8 +286,10 @@ func (n *Node) connect(c Config) error {
 }
 
 func (n *Node) report(ctx context.Context, c Config, session *yamux.Session) {
-	ticker := time.NewTicker(nodeReportInterval)
-	defer ticker.Stop()
+	heartbeat := time.NewTicker(nodeReportInterval)
+	defer heartbeat.Stop()
+	updatePoll := time.NewTicker(time.Second)
+	defer updatePoll.Stop()
 	for {
 		s := n.telemetry.Collect(ctx, c.SSHPort)
 		s.Version = n.version
@@ -305,13 +307,30 @@ func (n *Node) report(ctx context.Context, c Config, session *yamux.Session) {
 			json.NewEncoder(stream).Encode(s)
 		}
 		stream.Close()
-		select {
-		case <-ctx.Done():
-			return
-		case <-session.CloseChan():
-			return
-		case <-ticker.C:
-		case <-n.reportWake:
+		// The independent updater may finish right after the first report
+		// from the restarted node. Only check faster while a job is active.
+		var progress <-chan time.Time
+		if updater.Busy(s.Update.Phase) {
+			updatePoll.Reset(time.Second)
+			progress = updatePoll.C
+		} else {
+			updatePoll.Stop()
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-session.CloseChan():
+				return
+			case <-heartbeat.C:
+			case <-n.reportWake:
+			case <-progress:
+				current := n.updates.Status()
+				if current.ID != s.Update.ID || current == s.Update {
+					continue
+				}
+			}
+			break
 		}
 	}
 }

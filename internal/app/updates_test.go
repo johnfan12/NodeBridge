@@ -349,16 +349,19 @@ func TestRolloutGatesOtherNodeOnSuccessfulReconnect(t *testing.T) {
 				b, _ := os.ReadFile(filepath.Join(dir, "update-request.json"))
 				return json.Unmarshal(b, &job) == nil
 			})
-			status := updater.Status{ID: job.ID, Version: job.Version, Phase: phase, At: time.Now()}
-			if err := WriteJSON(filepath.Join(first.updates.StateDir, "status.json"), status); err != nil {
-				t.Fatal(err)
-			}
-			first.reportWake <- struct{}{}
-			waitFor(t, func() bool {
+			reported := func(version, phase string) bool {
 				f.hub.mu.Lock()
 				defer f.hub.mu.Unlock()
-				return f.hub.live[cfg.NodeID].status.Update.Phase == phase
-			})
+				status := f.hub.live[cfg.NodeID].status
+				return status.Version == version && status.Update.ID == job.ID && status.Update.Phase == phase
+			}
+			waitFor(t, func() bool { return reported("v0.5.0", "queued") })
+			status := updater.Status{ID: job.ID, Version: job.Version, Phase: phase, At: time.Now()}
+			statusPath := filepath.Join(first.updates.StateDir, "status.json")
+			if err := WriteJSON(statusPath, status); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, func() bool { return reported("v0.5.0", phase) })
 			otherRequest := filepath.Join(other.dir, "update-request.json")
 			if phase == "succeeded" {
 				time.Sleep(1200 * time.Millisecond)
@@ -367,6 +370,10 @@ func TestRolloutGatesOtherNodeOnSuccessfulReconnect(t *testing.T) {
 				}
 				stop()
 				<-done
+				status.Phase = "restarting"
+				if err = WriteJSON(statusPath, status); err != nil {
+					t.Fatal(err)
+				}
 				newCtx, cancel := context.WithCancel(f.ctx)
 				replacement := NewNode(newCtx, dir, cfg)
 				replacement.version = job.Version
@@ -375,6 +382,13 @@ func TestRolloutGatesOtherNodeOnSuccessfulReconnect(t *testing.T) {
 				halted := make(chan struct{})
 				go func() { replacement.Run(); close(halted) }()
 				t.Cleanup(func() { cancel(); <-halted })
+				waitFor(t, func() bool { return reported(job.Version, "restarting") })
+				// Health checks finish after the new session's first report.
+				// The next node must be queued before the regular heartbeat.
+				status.Phase = "succeeded"
+				if err = WriteJSON(statusPath, status); err != nil {
+					t.Fatal(err)
+				}
 				waitFor(t, func() bool { b, _ := os.ReadFile(otherRequest); return json.Unmarshal(b, &job) == nil })
 				// Complete the test with a failure on the second machine.
 				status.ID = job.ID
