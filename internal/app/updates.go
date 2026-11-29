@@ -79,15 +79,13 @@ func (h *Hub) updateOverview(w http.ResponseWriter, r *http.Request, u store.Use
 		ready, online := false, false
 		issue := ""
 		job := tasks[n.ID]
-		if l := h.live[n.ID]; l != nil {
-			online = l.session != nil && !l.session.IsClosed() && !l.seen.IsZero() && time.Since(l.seen) < 45*time.Second
-			if online {
-				version = l.status.Version
-				arch = l.status.Arch
-				ready, issue = l.status.UpdaterReady, l.status.UpdaterIssue
-				if l.status.Update.ID != "" && (job.ID == "" || job.ID == l.status.Update.ID) {
-					job = l.status.Update
-				}
+		if l := h.live[n.ID]; l.onlineAt(time.Now()) {
+			online = true
+			version = l.status.Version
+			arch = l.status.Arch
+			ready, issue = l.status.UpdaterReady, l.status.UpdaterIssue
+			if l.status.Update.ID != "" && (job.ID == "" || job.ID == l.status.Update.ID) {
+				job = l.status.Update
 			}
 		}
 		rows = append(rows, map[string]any{"id": n.ID, "name": n.Name, "version": version, "arch": arch, "online": online, "updater_ready": ready, "updater_issue": issue, "update": job})
@@ -175,7 +173,7 @@ func (h *Hub) sendNodeUpdate(id string, request updater.Request) (*yamux.Session
 	h.mu.Lock()
 	l := h.live[id]
 	var session *yamux.Session
-	if l != nil && l.session != nil && !l.session.IsClosed() && time.Since(l.seen) < 45*time.Second && l.status.UpdaterReady && updater.Newer(request.Version, l.status.Version) {
+	if l.onlineAt(time.Now()) && l.status.UpdaterReady && updater.Newer(request.Version, l.status.Version) {
 		session = l.session
 	}
 	h.mu.Unlock()

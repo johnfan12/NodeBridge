@@ -43,7 +43,7 @@ func (h *Hub) startRollout(w http.ResponseWriter, r *http.Request, u store.User)
 				continue
 			}
 			l := h.live[id]
-			if l != nil && l.session != nil && !l.session.IsClosed() && time.Since(l.seen) < 45*time.Second && l.status.UpdaterReady && !updater.Busy(l.status.Update.Phase) && updater.Newer(p.Version, l.status.Version) {
+			if l.onlineAt(time.Now()) && l.status.UpdaterReady && !updater.Busy(l.status.Update.Phase) && updater.Newer(p.Version, l.status.Version) {
 				nodes = append(nodes, n)
 			}
 		}
@@ -131,7 +131,7 @@ func (h *Hub) waitUpdated(id string, before *yamux.Session, job updater.Request)
 				return errors.New("节点已移除")
 			}
 			status := l.status
-			online := l.session != nil && l.session != before && !l.session.IsClosed() && time.Since(l.seen) < 45*time.Second
+			online := l.session != before && l.onlineAt(time.Now())
 			h.mu.Unlock()
 			if status.Update.ID != job.ID || status.Update.Version != job.Version {
 				continue

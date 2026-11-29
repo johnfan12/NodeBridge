@@ -12,6 +12,33 @@ import (
 	"nodebridge/internal/transport"
 )
 
+func TestNodeOnlineHeartbeatDeadline(t *testing.T) {
+	local, peer := net.Pipe()
+	defer peer.Close()
+	session, err := yamux.Server(local, transport.Config())
+	if err != nil {
+		local.Close()
+		t.Fatal(err)
+	}
+	defer session.Close()
+	now := time.Now()
+	node := &liveNode{session: session}
+	if node.onlineAt(now) {
+		t.Fatal("a connection without a status report counted as online")
+	}
+	node.seen = now
+	if !node.onlineAt(now.Add(5*time.Minute - time.Second)) {
+		t.Fatal("node became offline before the five-minute deadline")
+	}
+	if node.onlineAt(now.Add(5 * time.Minute)) {
+		t.Fatal("node remained online at the five-minute deadline")
+	}
+	session.Close()
+	if node.onlineAt(now) {
+		t.Fatal("a closed connection counted as online")
+	}
+}
+
 func TestGPUSnapshotPersistsAndIgnoresOlderOrLegacyReports(t *testing.T) {
 	f := newFixture(t, portPool(t, 1), 65535)
 	const id = "snapshot-node"

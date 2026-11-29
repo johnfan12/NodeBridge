@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const adminPage = document.body.dataset.page === 'admin';
 function on(id, event, action) { $(id)?.addEventListener(event, action); }
-let config = {}, me = null, nodes = [], refreshBusy = false;
+let config = {}, me = null, nodes = [];
 let detailKey = '', historySelection = '';
 let announcementsKey = '';
 let updatesKey = '';
@@ -133,7 +133,7 @@ function historyText(day) {
 }
 function renderHistory(n) {
   const section = el('section', undefined, 'workspace detail-section'), head = el('div', undefined, 'workspace-head'), intro = el('div');
-  intro.append(el('h2', '过去 30 天可用性'), el('p', '按 UTC 日期汇总，每 30 秒采样', 'muted')); head.append(intro); section.append(head);
+  intro.append(el('h2', '过去 30 天可用性'), el('p', '按 UTC 日期汇总，每 2 分钟采样', 'muted')); head.append(intro); section.append(head);
   const body = el('div', undefined, 'workspace-body'), days = n.history || [], checks = days.reduce((sum, day) => sum + day.checks, 0);
   const summary = el('div', undefined, 'history-summary');
   for (const [key, label] of [['online', '节点在线率'], ['ssh_ready', 'SSH 就绪率']]) {
@@ -553,10 +553,42 @@ on('user-toggle', 'click', () => toggleInline('user-toggle', 'user-section', 'us
 on('ssh-close', 'click', () => $('ssh-dialog').close());
 on('ssh-dialog', 'close', () => show('ssh-feedback', false));
 on('ssh-form', 'input', () => { show('ssh-result', false); show('ssh-feedback', false); });
-setInterval(async () => {
-  if (refreshBusy || document.hidden) return; refreshBusy = true;
-  try { if (config.mode === 'node') {if ($('node-sites').hidden) await refreshNode(); else await refreshSite();} else if (me) { await Promise.all([adminPage ? refreshAdminNodes() : refreshNodes(), refreshAnnouncements(), ...(adminPage ? [refreshUpdates(), ...($('panel-sites').hidden ? [] : [refreshSites()])] : [])]); } } catch (e) { if (e.status === 401) { me = null; $('ssh-dialog')?.close(); $('rename-node-dialog')?.close(); show('dashboard', false); show('server-detail', false); show('admin-panel', false); show('auth'); $('toolbar').replaceChildren(); } else if (adminPage && $('tab-updates')?.getAttribute('aria-selected') === 'true') { $('update-feedback').textContent = '暂时无法连接控制台；升级重启期间会自动重试。'; } else notice(e.message, true); } finally { refreshBusy = false; }
-}, 5000);
+function poll(interval, refresh) {
+  let busy = false;
+  setInterval(async () => {
+    if (busy || document.hidden) return;
+    busy = true;
+    try {
+      await refresh();
+    } catch (e) {
+      if (e.status === 401) {
+        me = null;
+        $('ssh-dialog')?.close();
+        $('rename-node-dialog')?.close();
+        show('dashboard', false); show('server-detail', false); show('admin-panel', false); show('auth');
+        $('toolbar').replaceChildren();
+      } else if (adminPage && $('tab-updates')?.getAttribute('aria-selected') === 'true') {
+        $('update-feedback').textContent = '暂时无法连接控制台；升级重启期间会自动重试。';
+      } else {
+        notice(e.message, true);
+      }
+    } finally {
+      busy = false;
+    }
+  }, interval);
+}
+poll(120_000, async () => {
+  if (config.mode === 'node') {
+    await ($('node-sites').hidden ? refreshNode() : refreshSite());
+  } else if (me && adminPage) {
+    await Promise.all([refreshAdminNodes(), ...($('panel-sites').hidden ? [] : [refreshSites()])]);
+  } else if (me) {
+    await refreshNodes();
+  }
+});
+poll(5_000, async () => {
+  if (me) await Promise.all([refreshAnnouncements(), ...(adminPage ? [refreshUpdates()] : [])]);
+});
 boot().catch(e => { show('loading', false); notice(e.message, true); });
 
 async function refreshSite() {

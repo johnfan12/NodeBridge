@@ -286,7 +286,7 @@ func (n *Node) connect(c Config) error {
 }
 
 func (n *Node) report(ctx context.Context, c Config, session *yamux.Session) {
-	ticker := time.NewTicker(10 * time.Second)
+	ticker := time.NewTicker(nodeReportInterval)
 	defer ticker.Stop()
 	for {
 		s := n.telemetry.Collect(ctx, c.SSHPort)

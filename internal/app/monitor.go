@@ -7,9 +7,19 @@ import (
 	"nodebridge/internal/store"
 )
 
+const (
+	nodeReportInterval   = 2 * time.Minute
+	healthSampleInterval = 2 * time.Minute
+	nodeOfflineTimeout   = 5 * time.Minute
+)
+
+func (l *liveNode) onlineAt(now time.Time) bool {
+	return l != nil && l.session != nil && !l.session.IsClosed() && !l.seen.IsZero() && now.Sub(l.seen) < nodeOfflineTimeout
+}
+
 func (h *Hub) monitor() {
 	defer close(h.monitorDone)
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(healthSampleInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -33,7 +43,7 @@ func (h *Hub) sampleHealth(now time.Time) error {
 	snapshot := map[string]health{}
 	h.mu.Lock()
 	for id, l := range h.live {
-		online := l.session != nil && !l.session.IsClosed() && !l.seen.IsZero() && now.Sub(l.seen) < 45*time.Second
+		online := l.onlineAt(now)
 		snapshot[id] = health{online, online && l.status.SSHReady && l.listener != nil && !h.paused && !l.paused && !l.status.ForwardingPaused, l.seen}
 	}
 	h.mu.Unlock()

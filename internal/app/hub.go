@@ -370,7 +370,7 @@ func (h *Hub) nodes(w http.ResponseWriter, r *http.Request, u store.User) {
 	h.mu.Lock()
 	for _, n := range saved {
 		l := h.live[n.ID]
-		online := l != nil && l.session != nil && !l.session.IsClosed() && !l.seen.IsZero() && time.Since(l.seen) < 45*time.Second
+		online := l.onlineAt(time.Now())
 		row := map[string]any{"id": n.ID, "name": n.Name, "port": n.Port, "host": public.Hostname(), "online": online, "ssh_ready": online && l.status.SSHReady && l.listener != nil && !h.paused && !l.paused && !l.status.ForwardingPaused}
 		row["hub_paused"] = h.paused
 		row["forwarding_paused"] = n.ForwardingPaused
@@ -691,7 +691,7 @@ func (h *Hub) forwardSSH(id string, conn net.Conn) {
 	h.mu.Lock()
 	l := h.live[id]
 	var session *yamux.Session
-	if !h.closed && !h.paused && l != nil && !l.paused && !l.status.ForwardingPaused && l.session != nil && time.Since(l.seen) < 45*time.Second {
+	if !h.closed && !h.paused && l.onlineAt(time.Now()) && !l.paused && !l.status.ForwardingPaused {
 		session = l.session
 		l.connections[conn] = struct{}{}
 	}
