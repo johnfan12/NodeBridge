@@ -85,7 +85,8 @@ func TestGPUSnapshotPersistsAndIgnoresOlderOrLegacyReports(t *testing.T) {
 		}
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	status := telemetry.Status{Version: "v0.6.0", Arch: "amd64", GPUSampledAt: now, GPUs: []telemetry.GPU{{Index: "0", Name: "GPU"}}, At: now}
+	process := telemetry.GPUProcess{User: "alice", Name: "python", MemoryUsed: 8192}
+	status := telemetry.Status{Version: "v0.6.0", Arch: "amd64", GPUSampledAt: now, GPUs: []telemetry.GPU{{Index: "0", Name: "GPU", TopProcess: &process}}, At: now}
 	send(status)
 	read := func() *telemetry.GPUSnapshot {
 		t.Helper()
@@ -97,6 +98,8 @@ func TestGPUSnapshotPersistsAndIgnoresOlderOrLegacyReports(t *testing.T) {
 	}
 	if got := read(); got == nil || !got.At.Equal(now) || len(got.GPUs) != 1 {
 		t.Fatalf("snapshot missing: %+v", got)
+	} else if p := got.GPUs[0].TopProcess; p == nil || *p != process {
+		t.Fatalf("top GPU process did not persist: %+v", p)
 	}
 	// A duplicate timestamp with different data must not overwrite the cached sample.
 	status.GPUs = nil

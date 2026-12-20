@@ -96,6 +96,18 @@ function gpuMeter(value, label) {
   meter.setAttribute('aria-label', `${label}：${validMetric(value) ? metric(value, '%') : '未知'}`);
   return meter;
 }
+function gpuProcess(g) {
+  const row = el('div', undefined, 'gpu-measure gpu-process'), p = g.top_process;
+  row.append(el('span', '显存占用最高的进程'));
+  if (validMetric(p?.memory_used_mb)) {
+    const value = el('strong');
+    value.append(el('bdi', p.user || '未知用户'), ' / ', el('bdi', p.name || '未知进程'), ' / ', el('bdi', metric(p.memory_used_mb, ' MiB')));
+    row.append(value);
+  } else {
+    row.append(el('span', g.no_processes ? '无进程' : '进程信息不可用'));
+  }
+  return row;
+}
 function gpuCard(g) {
   const state = gpuState(g), card = el('article', undefined, `gpu-card ${state}`), head = el('div', undefined, 'gpu-card-head');
   const name = el('div'); name.append(el('p', `GPU ${g.index}`, 'eyebrow'), el('h3', g.name));
@@ -106,7 +118,7 @@ function gpuCard(g) {
   const memoryText = `${validMetric(g.memory_used_mb) ? (g.memory_used_mb / 1024).toFixed(1) : '—'} / ${validMetric(g.memory_total_mb) ? (g.memory_total_mb / 1024).toFixed(1) : '—'} GiB`;
   memory.append(el('span', '显存使用'), el('strong', memoryText));
   const percent = validMetric(g.memory_used_mb) && validMetric(g.memory_total_mb) && g.memory_total_mb > 0 ? g.memory_used_mb / g.memory_total_mb * 100 : null;
-  card.append(memory, gpuMeter(percent, '显存占用率'));
+  card.append(memory, gpuMeter(percent, '显存占用率'), gpuProcess(g));
   const environment = el('div', undefined, 'gpu-environment');
   environment.append(el('span', `温度 ${metric(g.temperature, '°C')}`), el('span', `功耗 ${metric(g.power_watts, ' W')}`)); card.append(environment);
   return card;

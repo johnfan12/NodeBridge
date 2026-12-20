@@ -204,6 +204,8 @@ form { display: flex; align-items: flex-end; gap: 16px; }
 .gpu-measure { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 13px; }
 .gpu-measure span { color: var(--muted); }
 .gpu-measure strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+.gpu-process { flex-wrap: wrap; row-gap: 4px; overflow-wrap: anywhere; }
+.gpu-process bdi:last-child { white-space: nowrap; }
 .gpu-environment { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--divider); color: var(--muted); font-size: 12px; }
 .snapshot-warning { margin: 0 0 20px; padding: 12px 16px; border-left: 3px solid #a66b00; background: #fff4ce; color: #664800; font-size: 13px; }
 .detail-empty { margin: 16px 0; color: var(--muted); font-size: 13px; }
