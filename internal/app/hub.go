@@ -268,6 +268,9 @@ func (h *Hub) Handler() http.Handler {
 	mux.Handle("POST /api/updates/rollout", h.auth(true, h.startRollout))
 	mux.Handle("POST /api/updates/hub", h.auth(true, h.startUpdate))
 	mux.Handle("POST /api/nodes/{id}/update", h.auth(true, h.startUpdate))
+	mux.Handle("GET /api/nodes/{id}/comments", h.auth(false, h.comments))
+	mux.Handle("POST /api/nodes/{id}/comments", h.auth(false, h.publishComment))
+	mux.Handle("DELETE /api/nodes/{id}/comments/{comment}", h.auth(false, h.deleteComment))
 	mux.Handle("GET /api/announcements", h.auth(false, h.announcements))
 	mux.Handle("POST /api/announcements", h.auth(true, h.publishAnnouncement))
 	mux.Handle("DELETE /api/announcements/{id}", h.auth(true, h.withdrawAnnouncement))
@@ -551,6 +554,7 @@ func (h *Hub) deleteNode(w http.ResponseWriter, r *http.Request, u store.User) {
 			return errors.New("节点不存在")
 		}
 		delete(s.Nodes, id)
+		delete(s.Comments, id)
 		delete(s.UpdateTasks, id)
 		for key, d := range s.Daily {
 			if d.NodeID == id {

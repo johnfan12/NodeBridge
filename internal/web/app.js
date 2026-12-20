@@ -177,15 +177,76 @@ function renderHistory(n) {
   if (selected) select(selected);
   section.append(body); return section;
 }
+let commentBoard;
+function createCommentBoard(id) {
+  const path = `/api/nodes/${encodeURIComponent(id)}/comments`;
+  const section = el('section', undefined, 'workspace detail-section');
+  const head = el('div', undefined, 'workspace-head'), count = el('span', '加载中…', 'muted');
+  head.append(el('h2', '评论区'), count);
+  const body = el('div', undefined, 'workspace-body'), editor = el('form', undefined, 'comment-editor');
+  const input = el('textarea'), submit = el('button', '发表评论');
+  input.rows = 2; input.maxLength = 500; input.required = true;
+  input.placeholder = '分享这台服务器的使用情况…'; input.setAttribute('aria-label', '评论内容');
+  editor.append(input, submit);
+  const feedback = el('div', '', 'error'), list = el('div', undefined, 'comment-list');
+  feedback.setAttribute('role', 'status');
+  body.append(editor, feedback, list); section.append(head, body);
+  $('server-comments').replaceChildren(section);
+
+  let request = 0, lastKey = '';
+  async function refresh() {
+    const seq = ++request;
+    try {
+      const items = await api(path);
+      if (seq !== request) return;
+      count.textContent = items.length ? `${items.length} 条` : '暂无评论';
+      const key = JSON.stringify(items);
+      if (key === lastKey) return;
+      lastKey = key;
+      list.replaceChildren();
+      for (const item of items) {
+        const article = el('article'), meta = el('div', undefined, 'comment-meta');
+        meta.append(el('strong', item.author), el('span', date(item.created), 'muted'));
+        if (item.can_delete) meta.append(button('删除', async () => {
+          if (!confirm('确定删除这条评论？')) return;
+          try {
+            await api(path + '/' + encodeURIComponent(item.id), 'DELETE', {});
+            feedback.textContent = '';
+            await refresh();
+          } catch (e) { feedback.textContent = e.message; }
+        }, 'secondary danger'));
+        article.append(meta, el('p', item.content)); list.append(article);
+      }
+    } catch (e) {
+      if (seq === request) count.textContent = '评论加载失败';
+    }
+  }
+  editor.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!input.value.trim()) { feedback.textContent = '请输入评论内容'; return; }
+    submit.disabled = true; input.readOnly = true; feedback.textContent = '';
+    try {
+      await api(path, 'POST', { content: input.value.trim() });
+      input.value = ''; list.scrollTop = 0;
+      await refresh();
+    } catch (e) { feedback.textContent = e.message; }
+    finally { submit.disabled = false; input.readOnly = false; }
+  });
+  return { id, refresh };
+}
+
 function renderNodeDetails(id) {
   const n = nodes.find(node => node.id === id), content = $('server-detail-content');
   if (!n) {
+    commentBoard = null; $('server-comments').replaceChildren(); $('server-history').replaceChildren();
     detailKey = ''; content.replaceChildren(el('h1', '服务器已移除'), el('p', '返回列表选择其他服务器。', 'muted')); return;
   }
   const { snapshot, stale } = gpuSummary(n);
   const key = JSON.stringify([n.id, n.name, n.host, n.port, n.version, n.online, n.ssh_ready, n.hub_paused, n.forwarding_paused, n.node_paused, n.error, n.status?.hostname, n.status?.cpus, n.arch, snapshot.legacy ? snapshot.gpus : snapshot, stale, n.history]);
+  if (commentBoard?.id !== id) commentBoard = createCommentBoard(id);
+  commentBoard.refresh();
   if (key === detailKey) return;
-  const focused = content.contains(document.activeElement) ? document.activeElement : null;
+  const focused = $('server-detail').contains(document.activeElement) ? document.activeElement : null;
   const focusDay = focused?.dataset.date, focusMetric = focused?.dataset.metric;
   const intro = el('div', undefined, 'detail-intro'), info = el('div'), title = el('h1', n.name), status = nodeState(n);
   title.id = 'server-detail-title'; title.tabIndex = -1;
@@ -194,9 +255,9 @@ function renderNodeDetails(id) {
   const connect = button('SSH 连接', () => openSSH(n.id), 'primary'); connect.disabled = !n.ssh_ready; connect.dataset.detailConnect = 'true'; actions.append(connect);
   intro.append(info, actions); content.replaceChildren(intro);
   if (n.error) content.append(el('p', n.error, 'snapshot-warning'));
-  content.append(renderGPUs(n), renderHistory(n)); detailKey = key;
-  if (focusDay) [...content.querySelectorAll('.history-day')].find(cell => cell.dataset.date === focusDay && cell.dataset.metric === focusMetric)?.focus({ preventScroll: true });
-  else if (focused?.closest('.history-date-control')) content.querySelector('.history-date-control select')?.focus({ preventScroll: true });
+  content.append(renderGPUs(n)); $('server-history').replaceChildren(renderHistory(n)); detailKey = key;
+  if (focusDay) [...$('server-history').querySelectorAll('.history-day')].find(cell => cell.dataset.date === focusDay && cell.dataset.metric === focusMetric)?.focus({ preventScroll: true });
+  else if (focused?.closest('.history-date-control')) $('server-history').querySelector('.history-date-control select')?.focus({ preventScroll: true });
   else if (focused?.dataset.detailConnect) connect.focus({ preventScroll: true });
 }
 
@@ -306,7 +367,7 @@ async function refreshAdminNodes() {
     info.append(title, el('p', `${n.host}:${n.port}${n.version ? ` · ${n.version}` : ''}`, 'node-address'));
     const actions = el('div', undefined, 'actions');
     actions.append(button('重命名', () => openNodeRename(n)), nodePauseButton(n), button('移除节点', async () => {
-      if (prompt(`输入「${n.name}」确认移除。配对凭证将撤销，SSH 会话将断开。`) !== n.name) return;
+      if (prompt(`输入「${n.name}」确认移除。配对凭证将撤销，SSH 会话将断开，该服务器的评论将一并删除。`) !== n.name) return;
       await api(`/api/nodes/${encodeURIComponent(n.id)}`, 'DELETE', {}); notice('节点已移除'); await refreshAdminNodes();
     }, 'secondary danger destructive-action'));
     const detailLink = el('a', '详情', 'toolbar-link detail-button'); detailLink.href = `/#server=${encodeURIComponent(n.id)}`;
@@ -565,7 +626,7 @@ function poll(interval, refresh) {
       await refresh();
     } catch (e) {
       if (e.status === 401) {
-        me = null;
+        me = null; commentBoard = null; $('server-comments')?.replaceChildren();
         $('ssh-dialog')?.close();
         $('rename-node-dialog')?.close();
         show('dashboard', false); show('server-detail', false); show('admin-panel', false); show('auth');

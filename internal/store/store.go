@@ -58,6 +58,14 @@ type Audit struct {
 	Target string    `json:"target"`
 }
 
+type Comment struct {
+	ID            string    `json:"id"`
+	Author        string    `json:"author"`
+	AuthorCreated time.Time `json:"author_created"`
+	Content       string    `json:"content"`
+	Created       time.Time `json:"created"`
+}
+
 type Announcement struct {
 	ID      string    `json:"id"`
 	Title   string    `json:"title"`
@@ -96,6 +104,7 @@ type State struct {
 	Invites          map[string]Invite         `json:"invites"`
 	Nodes            map[string]Node           `json:"nodes"`
 	Audit            []Audit                   `json:"audit"`
+	Comments         map[string][]Comment      `json:"comments,omitempty"`
 	Announcements    []Announcement            `json:"announcements,omitempty"`
 	AllowRegister    bool                      `json:"allow_register"`
 	Daily            map[string]Daily          `json:"daily"`
