@@ -308,6 +308,106 @@ func TestPairForwardReconnectAndRevoke(t *testing.T) {
 	r.Body.Close()
 }
 
+func TestNodeVisibility(t *testing.T) {
+	f, _, id := updateFixture(t)
+	reader := &http.Cookie{Name: "nodebridge_session", Value: "reader"}
+	if err := f.hub.Store.Update(func(s *store.State) error {
+		s.Users["reader"] = store.User{Username: "reader"}
+		s.Sessions[hashToken(reader.Value)] = store.Session{Username: "reader", Expires: time.Now().Add(time.Hour)}
+		s.Nodes["offline"] = store.Node{ID: "offline", Name: "offline"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	request := func(method, path string, data any, cookie *http.Cookie, want int) string {
+		t.Helper()
+		r := f.request(t, method, path, data, cookie)
+		body := readBody(r)
+		if r.StatusCode != want {
+			t.Fatalf("%s %s: got %d, want %d (%s)", method, path, r.StatusCode, want, body)
+		}
+		return body
+	}
+	type row struct {
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		Hidden   bool   `json:"hidden"`
+		Online   bool   `json:"online"`
+		SSHReady bool   `json:"ssh_ready"`
+	}
+	list := func(cookie *http.Cookie, count, online int) map[string]row {
+		t.Helper()
+		var rows []row
+		body := request("GET", "/api/nodes", nil, cookie, 200)
+		if err := json.Unmarshal([]byte(body), &rows); err != nil {
+			t.Fatal(err)
+		}
+		byID := make(map[string]row)
+		totalOnline := 0
+		for _, n := range rows {
+			byID[n.ID] = n
+			if n.Online {
+				totalOnline++
+			}
+		}
+		if rows == nil || len(rows) != count || totalOnline != online {
+			t.Fatalf("want %d/%d online, got %+v", online, count, rows)
+		}
+		return byID
+	}
+	path := "/api/nodes/" + id
+	hide := map[string]bool{"hidden": true}
+	show := map[string]bool{"hidden": false}
+	list(reader, 2, 1)
+	request("PATCH", path, hide, nil, 401)
+	request("PATCH", path, hide, reader, 403)
+	request("PATCH", "/api/nodes/missing", hide, f.cookie, 404)
+	for _, invalid := range []map[string]any{{}, {"hidden": nil}, {"hidden": "true"}, {"name": " ", "hidden": true}} {
+		request("PATCH", path, invalid, f.cookie, 400)
+	}
+	comments := path + "/comments"
+	payload := map[string]string{"content": "hello"}
+	var c commentView
+	if err := json.Unmarshal([]byte(request("POST", comments, payload, reader, 201)), &c); err != nil {
+		t.Fatal(err)
+	}
+	request("PATCH", path, hide, f.cookie, 200)
+	request("PATCH", path, hide, f.cookie, 200)
+	request("PATCH", path, map[string]string{"name": "private"}, f.cookie, 200)
+	if _, ok := list(reader, 1, 0)["offline"]; !ok {
+		t.Fatal("wrong node hidden")
+	}
+	if got := list(f.cookie, 2, 1)[id]; !got.Hidden || got.Name != "private" || !got.SSHReady {
+		t.Fatalf("unexpected hidden node: %+v", got)
+	}
+	request("GET", comments, nil, reader, 404)
+	request("POST", comments, payload, reader, 404)
+	request("DELETE", comments+"/"+c.ID, nil, reader, 404)
+	request("GET", comments, nil, f.cookie, 200)
+	request("PATCH", "/api/nodes/offline", hide, f.cookie, 200)
+	list(reader, 0, 0)
+	request("PATCH", path, show, reader, 403)
+	request("PATCH", path, show, f.cookie, 200)
+	if got := list(reader, 1, 1)[id]; got.Hidden || got.Name != "private" || !got.SSHReady {
+		t.Fatalf("unexpected restored node: %+v", got)
+	}
+	request("DELETE", comments+"/"+c.ID, nil, reader, 200)
+	if err := f.hub.Store.View(func(s store.State) error {
+		var actions []string
+		for _, entry := range s.Audit {
+			if entry.Target == id && entry.Actor == "admin" && (entry.Action == "node.hide" || entry.Action == "node.unhide") {
+				actions = append(actions, entry.Action)
+			}
+		}
+		if strings.Join(actions, ",") != "node.hide,node.unhide" {
+			t.Fatalf("unexpected visibility audit: %v", actions)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRenameNode(t *testing.T) {
 	f, _, id := updateFixture(t)
 	var before store.Node

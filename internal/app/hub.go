@@ -278,7 +278,7 @@ func (h *Hub) Handler() http.Handler {
 	mux.Handle("PUT /api/forwarding", h.auth(true, h.setForwarding))
 	mux.Handle("PUT /api/nodes/{id}/forwarding", h.auth(true, h.setForwarding))
 	mux.Handle("POST /api/invites", h.auth(true, h.invite))
-	mux.Handle("PATCH /api/nodes/{id}", h.auth(true, h.renameNode))
+	mux.Handle("PATCH /api/nodes/{id}", h.auth(true, h.editNode))
 	mux.Handle("DELETE /api/nodes/{id}", h.auth(true, h.deleteNode))
 	mux.Handle("GET /api/users", h.auth(true, h.users))
 	mux.Handle("POST /api/users", h.auth(true, h.createUser))
@@ -359,6 +359,9 @@ func (h *Hub) nodes(w http.ResponseWriter, r *http.Request, u store.User) {
 	if err := h.Store.View(func(s store.State) error {
 		daily = s.Daily
 		for _, n := range s.Nodes {
+			if !n.VisibleTo(u) {
+				continue
+			}
 			n.CredentialHash = ""
 			saved = append(saved, n)
 		}
@@ -375,6 +378,7 @@ func (h *Hub) nodes(w http.ResponseWriter, r *http.Request, u store.User) {
 		l := h.live[n.ID]
 		online := l.onlineAt(time.Now())
 		row := map[string]any{"id": n.ID, "name": n.Name, "port": n.Port, "host": public.Hostname(), "online": online, "ssh_ready": online && l.status.SSHReady && l.listener != nil && !h.paused && !l.paused && !l.status.ForwardingPaused}
+		row["hidden"] = n.Hidden
 		row["hub_paused"] = h.paused
 		row["forwarding_paused"] = n.ForwardingPaused
 		row["node_paused"] = l != nil && l.status.ForwardingPaused
@@ -509,30 +513,47 @@ func (h *Hub) enroll(w http.ResponseWriter, r *http.Request) {
 	respond(w, 201, map[string]any{"node_id": n.ID, "credential": credential, "port": n.Port, "name": n.Name})
 }
 
-func (h *Hub) renameNode(w http.ResponseWriter, r *http.Request, u store.User) {
+func (h *Hub) editNode(w http.ResponseWriter, r *http.Request, u store.User) {
 	var p struct {
-		Name string `json:"name"`
+		Name   *string `json:"name"`
+		Hidden *bool   `json:"hidden"`
 	}
 	if !decode(w, r, &p) {
 		return
 	}
-	name := strings.TrimSpace(p.Name)
-	if name == "" || utf8.RuneCountInString(name) > 100 {
-		fail(w, 400, "节点名称应为 1–100 字符")
+	if p.Name == nil && p.Hidden == nil {
+		fail(w, 400, "请指定服务器名称或隐藏状态")
 		return
+	}
+	if p.Name != nil {
+		*p.Name = strings.TrimSpace(*p.Name)
+		if *p.Name == "" || utf8.RuneCountInString(*p.Name) > 100 {
+			fail(w, 400, "节点名称应为 1–100 字符")
+			return
+		}
 	}
 	id := r.PathValue("id")
 	missing := errors.New("节点不存在")
+	var node store.Node
 	err := h.Store.Update(func(s *store.State) error {
-		node, ok := s.Nodes[id]
+		var ok bool
+		node, ok = s.Nodes[id]
 		if !ok {
 			return missing
 		}
-		if node.Name != name {
-			s.Record(u.Username, "node.rename", fmt.Sprintf("%s %q → %q", id, node.Name, name))
-			node.Name = name
-			s.Nodes[id] = node
+		if p.Name != nil && node.Name != *p.Name {
+			s.Record(u.Username, "node.rename", fmt.Sprintf("%s %q → %q", id, node.Name, *p.Name))
+			node.Name = *p.Name
 		}
+		if p.Hidden != nil && node.Hidden != *p.Hidden {
+			node.Hidden = *p.Hidden
+			action := "node.unhide"
+			if node.Hidden {
+				action = "node.hide"
+			}
+			s.Record(u.Username, action, id)
+		}
+		s.Nodes[id] = node
 		return nil
 	})
 	if errors.Is(err, missing) {
@@ -540,10 +561,10 @@ func (h *Hub) renameNode(w http.ResponseWriter, r *http.Request, u store.User) {
 		return
 	}
 	if err != nil {
-		fail(w, 500, "保存节点名称失败")
+		fail(w, 500, "保存服务器设置失败")
 		return
 	}
-	respond(w, 200, map[string]string{"name": name})
+	respond(w, 200, map[string]any{"name": node.Name, "hidden": node.Hidden})
 }
 
 func (h *Hub) deleteNode(w http.ResponseWriter, r *http.Request, u store.User) {

@@ -166,6 +166,9 @@ form { display: flex; align-items: flex-end; gap: 16px; }
 .node-info { flex: 1; min-width: 0; }
 .node-title { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .node-title h3 { overflow-wrap: anywhere; }
+.node-badges { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.badge.node-hidden { background: var(--accent-light); border-color: var(--accent-border); color: var(--accent-active); }
+.badge.node-hidden::before { display: none; }
 .node-address { margin: 6px 0 0; color: var(--muted); font: 13px/1.6 "Cascadia Code", Consolas, "Liberation Mono", monospace; overflow-wrap: anywhere; }
 .service-settings > summary { width: fit-content; color: var(--muted); font-size: 13px; cursor: pointer; }
 .service-settings > summary:hover { color: var(--accent-active); }
@@ -264,6 +267,9 @@ dialog::backdrop { background: rgb(0 0 0 / 32%); }
 .copy-row code { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 2px; background: var(--surface-alt); color: var(--text); font: 13px/1.7 "Cascadia Code", Consolas, "Liberation Mono", monospace; overflow-wrap: anywhere; }
 .copy-row textarea { flex: 1; font: 13px/1.6 "Cascadia Code", Consolas, "Liberation Mono", monospace; }
 
+@media (max-width: 960px) {
+  #admin-nodes .admin-node-row { align-items: stretch; flex-direction: column; gap: 16px; }
+}
 @media (max-width: 720px) {
   header { position: static; flex-direction: column; align-items: flex-start; padding: 5px 16px; gap: 5px; }
   .brand span { margin-left: 8px; }

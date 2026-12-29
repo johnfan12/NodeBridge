@@ -251,19 +251,19 @@ function renderNodeDetails(id) {
   const n = nodes.find(node => node.id === id), content = $('server-detail-content');
   if (!n) {
     commentBoard = null; $('server-comments').replaceChildren(); $('server-history').replaceChildren();
-    detailKey = ''; content.replaceChildren(el('h1', '服务器已移除'), el('p', '返回列表选择其他服务器。', 'muted')); return;
+    detailKey = ''; content.replaceChildren(el('h1', '服务器不存在或不可见'), el('p', '返回列表选择其他服务器。', 'muted')); return;
   }
   const { snapshot, stale } = gpuSummary(n);
-  const key = JSON.stringify([n.id, n.name, n.host, n.port, n.version, n.online, n.ssh_ready, n.hub_paused, n.forwarding_paused, n.node_paused, n.error, n.status?.hostname, n.status?.cpus, n.arch, snapshot.legacy ? snapshot.gpus : snapshot, stale, n.history]);
+  const key = JSON.stringify([n.id, n.name, n.host, n.port, n.version, n.hidden, n.online, n.ssh_ready, n.hub_paused, n.forwarding_paused, n.node_paused, n.error, n.status?.hostname, n.status?.cpus, n.arch, snapshot.legacy ? snapshot.gpus : snapshot, stale, n.history]);
   if (commentBoard?.id !== id) commentBoard = createCommentBoard(id);
   commentBoard.refresh();
   if (key === detailKey) return;
   const focused = $('server-detail').contains(document.activeElement) ? document.activeElement : null;
   const focusDay = focused?.dataset.date, focusMetric = focused?.dataset.metric;
-  const intro = el('div', undefined, 'detail-intro'), info = el('div'), title = el('h1', n.name), status = nodeState(n);
+  const intro = el('div', undefined, 'detail-intro'), info = el('div'), title = el('h1', n.name);
   title.id = 'server-detail-title'; title.tabIndex = -1;
   info.append(el('p', '服务器详情', 'eyebrow'), title, el('p', `${n.host}:${n.port}${n.version ? ` · ${n.version}` : ''}${n.status?.hostname ? ` · ${n.status.hostname}` : ''}${n.status?.cpus ? ` · ${n.status.cpus} 核` : ''}`, 'node-address'));
-  const actions = el('div', undefined, 'actions'); actions.append(el('span', status.text, `badge ${status.cls}`));
+  const actions = el('div', undefined, 'actions'); actions.append(nodeBadges(n));
   const connect = button('SSH 连接', () => openSSH(n.id), 'primary'); connect.disabled = !n.ssh_ready; connect.dataset.detailConnect = 'true'; actions.append(connect);
   intro.append(info, actions); content.replaceChildren(intro);
   if (n.error) content.append(el('p', n.error, 'snapshot-warning'));
@@ -291,9 +291,25 @@ async function dashboard() {
   if (adminPage) { activateTab(location.hash.slice(1)); await Promise.all([refreshAdminNodes(), refreshUsers(), refreshAudit(), refreshAnnouncements(), refreshUpdates()]); } else await Promise.all([refreshNodes(), refreshAnnouncements()]);
 }
 async function logout() { await api('/api/logout', 'POST', {}); me = null; location.reload(); }
-function nodeState(n) {
+function nodeBadges(n) {
   const paused = n.hub_paused || n.forwarding_paused || n.node_paused;
-  return { text: paused ? 'SSH 转发已暂停' : n.ssh_ready ? 'SSH 就绪' : n.online ? '在线 · SSH 未就绪' : '离线', cls: paused ? '' : n.ssh_ready ? 'good' : n.online ? 'bad' : '' };
+  const text = paused ? 'SSH 转发已暂停' : n.ssh_ready ? 'SSH 就绪' : n.online ? '在线 · SSH 未就绪' : '离线';
+  const cls = paused ? '' : n.ssh_ready ? 'good' : n.online ? 'bad' : '';
+  const badges = el('span', undefined, 'node-badges');
+  badges.append(el('span', text, `badge ${cls}`));
+  if (n.hidden) {
+    const hidden = el('span', '隐藏', 'badge node-hidden');
+    hidden.title = '仅管理员可见';
+    badges.append(hidden);
+  }
+  return badges;
+}
+function nodeVisibilityButton(n) {
+  return button(n.hidden ? '取消隐藏' : '隐藏服务器', async () => {
+    await api(`/api/nodes/${encodeURIComponent(n.id)}`, 'PATCH', { hidden: !n.hidden });
+    notice(n.hidden ? '服务器已对所有用户可见' : '服务器已设为仅管理员可见，SSH 转发设置不变');
+    await Promise.all([refreshAdminNodes(), refreshAudit()]);
+  });
 }
 function nodePauseButton(n) {
   return button(n.forwarding_paused ? '恢复节点转发' : '暂停节点转发', async () => {
@@ -303,7 +319,8 @@ function nodePauseButton(n) {
 }
 function emptyNodes(content, admin = false) {
   const empty = el('div', undefined, 'empty-state');
-  empty.append(el('h3', '还没有接入服务器'), el('p', admin ? '点击“接入服务器”，生成第一台服务器的配对链接。' : me.admin ? '在管理页面接入服务器后，即可在这里连接。' : '管理员接入服务器后，会显示在这里。', 'muted'));
+  if (me.admin) empty.append(el('h3', '还没有接入服务器'), el('p', admin ? '点击“接入服务器”，生成第一台服务器的配对链接。' : '在管理页面接入服务器后，即可在这里连接。', 'muted'));
+  else empty.append(el('h3', '暂无可见服务器'));
   content.append(empty);
 }
 function openSSH(id) {
@@ -341,16 +358,20 @@ async function refreshNodes() {
       const option = el('option', `${n.name}${n.ssh_ready ? '' : '（未就绪）'}`); option.value = n.id; select.append(option);
     }
     if (nodes.some(n => n.id === selected)) select.value = selected;
-    else show('ssh-result', false);
+    else {
+      $('ssh-dialog').close();
+      $('ssh-command').textContent = '';
+      show('ssh-result', false);
+    }
     if (!nodes.find(n => n.id === select.value)?.ssh_ready) show('ssh-result', false);
     select.dataset.nodes = optionsKey;
   }
   for (const n of nodes) {
     const row = el('article', undefined, 'node'), head = el('div', undefined, 'node-head'), info = el('div', undefined, 'node-info');
     row.dataset.nodeId = n.id;
-    const title = el('div', undefined, 'node-title'), status = nodeState(n);
-    title.append(el('h3', n.name), el('span', status.text, `badge ${status.cls}`));
-    info.append(title, el('p', `${n.host}:${n.port}${n.version ? ` · ${n.version}` : ''}`, 'node-address'));
+    const title = el('div', undefined, 'node-title');
+    title.append(el('h3', n.name), nodeBadges(n));
+    info.append(title, el('p', `${n.host}:${n.port}`, 'node-address'));
     const actions = el('div', undefined, 'node-actions');
     const connect = button('SSH 连接', () => openSSH(n.id), 'primary'); connect.disabled = !n.ssh_ready;
     actions.append(connect);
@@ -373,12 +394,12 @@ async function refreshAdminNodes() {
   const content = $('admin-nodes'), focus = listFocus(content); content.replaceChildren();
   if (!savedNodes.length) emptyNodes(content, true);
   for (const n of savedNodes) {
-    const row = el('div', undefined, 'admin-node-row'), info = el('div', undefined, 'node-info'), title = el('div', undefined, 'node-title'), status = nodeState(n);
+    const row = el('div', undefined, 'admin-node-row'), info = el('div', undefined, 'node-info'), title = el('div', undefined, 'node-title');
     row.dataset.nodeId = n.id;
-    title.append(el('h3', n.name), el('span', status.text, `badge ${status.cls}`));
+    title.append(el('h3', n.name), nodeBadges(n));
     info.append(title, el('p', `${n.host}:${n.port}${n.version ? ` · ${n.version}` : ''}`, 'node-address'));
     const actions = el('div', undefined, 'actions');
-    actions.append(button('重命名', () => openNodeRename(n)), nodePauseButton(n), button('移除节点', async () => {
+    actions.append(button('重命名', () => openNodeRename(n)), nodeVisibilityButton(n), nodePauseButton(n), button('移除节点', async () => {
       if (prompt(`输入「${n.name}」确认移除。配对凭证将撤销，SSH 会话将断开，该服务器的评论将一并删除。`) !== n.name) return;
       await api(`/api/nodes/${encodeURIComponent(n.id)}`, 'DELETE', {}); notice('节点已移除'); await refreshAdminNodes();
     }, 'secondary danger destructive-action'));

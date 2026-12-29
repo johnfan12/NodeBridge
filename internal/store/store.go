@@ -35,12 +35,17 @@ type Node struct {
 	Version          string                 `json:"version,omitempty"`
 	Arch             string                 `json:"arch,omitempty"`
 	ForwardingPaused bool                   `json:"forwarding_paused,omitempty"`
+	Hidden           bool                   `json:"hidden,omitempty"`
 	ID               string                 `json:"id"`
 	Name             string                 `json:"name"`
 	CredentialHash   string                 `json:"credential_hash,omitempty"`
 	Port             int                    `json:"port"`
 	Created          time.Time              `json:"created"`
 	LastSeen         time.Time              `json:"last_seen"`
+}
+
+func (n Node) VisibleTo(u User) bool {
+	return !n.Hidden || u.Admin
 }
 
 type Daily struct {

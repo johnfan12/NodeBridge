@@ -49,7 +49,7 @@ func (h *Hub) comments(w http.ResponseWriter, r *http.Request, u store.User) {
 	id := r.PathValue("id")
 	items := []commentView{}
 	err := h.Store.View(func(s store.State) error {
-		if _, ok := s.Nodes[id]; !ok {
+		if node, ok := s.Nodes[id]; !ok || !node.VisibleTo(u) {
 			return errCommentMissing
 		}
 		comments := s.Comments[id]
@@ -80,7 +80,7 @@ func (h *Hub) publishComment(w http.ResponseWriter, r *http.Request, u store.Use
 	id := r.PathValue("id")
 	c := store.Comment{ID: randomToken(), Author: u.Username, AuthorCreated: u.Created, Content: p.Content, Created: time.Now().UTC()}
 	err := h.Store.Update(func(s *store.State) error {
-		if _, ok := s.Nodes[id]; !ok {
+		if node, ok := s.Nodes[id]; !ok || !node.VisibleTo(u) {
 			return errCommentMissing
 		}
 		if len(s.Comments[id]) >= maxNodeComments {
@@ -103,6 +103,9 @@ func (h *Hub) publishComment(w http.ResponseWriter, r *http.Request, u store.Use
 func (h *Hub) deleteComment(w http.ResponseWriter, r *http.Request, u store.User) {
 	id := r.PathValue("id")
 	err := h.Store.Update(func(s *store.State) error {
+		if node, ok := s.Nodes[id]; !ok || !node.VisibleTo(u) {
+			return errCommentMissing
+		}
 		comments := s.Comments[id]
 		for i, c := range comments {
 			if c.ID != r.PathValue("comment") {
